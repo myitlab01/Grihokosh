@@ -1,0 +1,25 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = "Grihakosh"
+include ':app'
+include ':capacitor-cordova-android-plugins'
+project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
+
+def capAndroidNodeDir = new File(settingsDir, '../node_modules/@capacitor/android/capacitor')
+def capAppNodeDir = new File(settingsDir, '../node_modules/@capacitor/app/android')
+
+if (capAndroidNodeDir.exists() && capAppNodeDir.exists()) {
+    apply from: 'capacitor.settings.gradle'
+} else {
+    include ':capacitor-android'
+    project(':capacitor-android').projectDir = new File(settingsDir, 'capacitor-modules/capacitor-android')
+
+    include ':capacitor-app'
+    project(':capacitor-app').projectDir = new File(settingsDir, 'capacitor-modules/capacitor-app')
+}

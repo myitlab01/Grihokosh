@@ -1,0 +1,16 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+*.jks
+*.keystore
+upload-keystore.jks
+keystore.properties
+*.p12
+*.pfx
+*.pem
+*.key

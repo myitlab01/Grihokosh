@@ -1,0 +1,2 @@
+-keep class com.grihakosh.app.data.model.** { *; }
+-keepattributes Signature

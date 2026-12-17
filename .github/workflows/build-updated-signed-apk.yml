@@ -1,0 +1,120 @@
+name: Build Updated Debug APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-debug-apk:
+    name: Build & Release Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Detect Android application module and version metadata
+        run: |
+          ANDROID_PROJECT_DIR="${GITHUB_WORKSPACE}/android"
+          if [ ! -f "${ANDROID_PROJECT_DIR}/gradlew" ]; then
+            echo "::error::Gradle wrapper not found in ${ANDROID_PROJECT_DIR}" >&2
+            exit 1
+          fi
+
+          APP_MODULE_DIR=""
+          for build_file in "${ANDROID_PROJECT_DIR}"/*/build.gradle "${ANDROID_PROJECT_DIR}"/*/build.gradle.kts; do
+            [ -f "$build_file" ] || continue
+            if grep -qE "com\.android\.application" "$build_file"; then
+              APP_MODULE_DIR="$(dirname "$build_file")"
+              APP_BUILD_FILE="$build_file"
+              break
+            fi
+          done
+
+          if [ -z "${APP_MODULE_DIR:-}" ] || [ ! -f "${APP_BUILD_FILE:-}" ]; then
+            echo "::error::Could not detect an Android application module applying com.android.application under ${ANDROID_PROJECT_DIR}" >&2
+            exit 1
+          fi
+
+          APP_ID=$(grep -E "applicationId\s*(=|\s)" "$APP_BUILD_FILE" | head -n1 | sed -E 's/.*applicationId[[:space:]=]+["'\'']([^"'\'']+)["'\''].*/\1/')
+          APP_VERSION_CODE=$(grep -E "versionCode\s*(=|\s)" "$APP_BUILD_FILE" | head -n1 | sed -E 's/.*versionCode[[:space:]=]+([0-9]+).*/\1/')
+          APP_VERSION_NAME=$(grep -E "versionName\s*(=|\s)" "$APP_BUILD_FILE" | head -n1 | sed -E 's/.*versionName[[:space:]=]+["'\'']([^"'\'']+)["'\''].*/\1/')
+
+          if [ -z "$APP_ID" ] || [ -z "$APP_VERSION_CODE" ] || [ -z "$APP_VERSION_NAME" ]; then
+            echo "::error::Failed to parse applicationId, versionCode, or versionName from ${APP_BUILD_FILE}" >&2
+            exit 1
+          fi
+
+          echo "ANDROID_PROJECT_DIR=${ANDROID_PROJECT_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_APP_MODULE_DIR=${APP_MODULE_DIR}" >> "$GITHUB_ENV"
+          echo "APP_ID=${APP_ID}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=${APP_VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${APP_VERSION_NAME}" >> "$GITHUB_ENV"
+
+          echo "Detected module: $(basename "$APP_MODULE_DIR") | applicationId: ${APP_ID} | versionCode: ${APP_VERSION_CODE} | versionName: ${APP_VERSION_NAME}"
+
+      - name: Build debug APK
+        working-directory: ${{ env.ANDROID_PROJECT_DIR }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace --no-daemon
+
+      - name: Locate and verify debug APK
+        run: |
+          DEBUG_DIR="${ANDROID_APP_MODULE_DIR}/build/outputs/apk/debug"
+          if [ ! -d "$DEBUG_DIR" ]; then
+            echo "::error::Debug APK output directory not found: ${DEBUG_DIR}" >&2
+            exit 1
+          fi
+
+          APK_PATH=$(find "$DEBUG_DIR" -maxdepth 3 -type f -name "*.apk" | sort | head -n1)
+          if [ -z "${APK_PATH:-}" ] || [ ! -f "$APK_PATH" ]; then
+            echo "::error::No debug APK found in ${DEBUG_DIR}" >&2
+            ls -la "$DEBUG_DIR" >&2 || true
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT/build-tools" ]; then
+            echo "::error::Android SDK build-tools directory not found" >&2
+            exit 1
+          fi
+
+          LATEST_BUILD_TOOLS=$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n1)
+          APKSIGNER="${SDK_ROOT}/build-tools/${LATEST_BUILD_TOOLS}/apksigner"
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner executable not found at ${APKSIGNER}" >&2
+            exit 1
+          fi
+
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
+
+          echo "BUILT_APK_PATH=${APK_PATH}" >> "$GITHUB_ENV"
+          echo "Verified debug APK: ${APK_PATH}"
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Updated-Debug-APK
+          path: ${{ env.BUILT_APK_PATH }}
+          if-no-files-found: error
+
+      - name: Create GitHub Release with debug APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_TAG="v${APP_VERSION_NAME}-run-${GITHUB_RUN_NUMBER}"
+          RELEASE_TITLE="Debug APK v${APP_VERSION_NAME}"
+          gh release create "$RELEASE_TAG" "$BUILT_APK_PATH" \
+            --target "$GITHUB_SHA" \
+            --title "$RELEASE_TITLE" \
+            --notes "Debug APK for ${APP_ID} (versionName: ${APP_VERSION_NAME}, versionCode: ${APP_VERSION_CODE}, workflow run #${GITHUB_RUN_NUMBER})."
