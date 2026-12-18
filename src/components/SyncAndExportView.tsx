@@ -287,7 +287,7 @@ export function SyncAndExportView({
       } else if (err instanceof Error && err.message === 'OAUTH_ORIGIN_MISMATCH') {
         setOauthIssue('origin_mismatch');
         setErrorMsg(
-          'বর্তমান অ্যাপ URL-টি Google Cloud OAuth 2.0-এর Authorized JavaScript origins তালিকায় নেই। নিচের লিংক থেকে এই URL-টি যোগ করুন।',
+          'বর্তমান অ্যাপ ডোমেইনটি Firebase Authentication-এর Authorized domains তালিকায় নেই। নিচের লিংক থেকে এই ডোমেইনটি যুক্ত করুন।',
         );
       } else if (err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED') {
         setErrorMsg('Google Drive সেশন মেয়াদোত্তীর্ণ বা অসম্পূর্ণ। অনুগ্রহ করে আবার সংযুক্ত করুন।');
@@ -824,7 +824,7 @@ export function SyncAndExportView({
                 <a
                   href={
                     oauthIssue === 'origin_mismatch'
-                      ? oauthConfig.credentialsConsoleUrl
+                      ? oauthConfig.firebaseAuthDomainsUrl
                       : oauthConfig.consentConsoleUrl
                   }
                   target="_blank"
@@ -833,7 +833,7 @@ export function SyncAndExportView({
                 >
                   <ExternalLink className="w-3 h-3" />
                   {oauthIssue === 'origin_mismatch'
-                    ? 'OAuth Credentials খুলুন'
+                    ? 'Firebase Authorized Domains খুলুন'
                     : 'Google Cloud Audience / Test Users খুলুন'}
                 </a>
               </div>
@@ -1021,7 +1021,7 @@ export function SyncAndExportView({
                       </a>
                     </div>
                     <p className="text-[10.5px] text-slate-500 leading-relaxed">
-                      দ্রষ্টব্য: নতুন যেকোনো Gmail আইডি যোগ করলে অ্যাপ থেকেই অটো OAuth 2.0 অনুরোধ চালু হয়। তবে নিরাপত্তার কারণে Google Cloud Console-এর <em>Test users</em> তালিকা বা <em>Publish</em> অবস্থা কোনো ওয়েব অ্যাপ নিজে পরিবর্তন করতে পারে না—অন্য কোনো নতুন Gmail ব্লক হলে ওপরের <strong>Cloud Audience</strong> লিংকে গিয়ে একবার অনুমোদন করে দিন।
+                      Google Drive সংযোগ এখন Firebase Auth পপ-আপের (<span className="font-mono">{oauthConfig.authDomain}</span>) মাধ্যমে স্বয়ংক্রিয়ভাবে পরিচালিত হয়, তাই প্রিভিউ/শেয়ার করা URL-এ <span className="font-mono">Error 400: origin_mismatch</span> আর হবে না এবং মূল অ্যাপের লগইন সেশনও অপরিবর্তিত থাকবে।
                     </p>
                   </div>
                 </div>
