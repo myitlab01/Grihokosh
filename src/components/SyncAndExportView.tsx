@@ -32,12 +32,14 @@ import type {
 } from '../types/budget';
 import { auth } from '../firebase/config';
 import {
+  checkFirebaseDomainAuthorized,
   connectGoogleDrive,
   disconnectGoogleDrive,
   getDriveAccessToken,
   getDriveOAuthConfig,
   hasDrivePickerScope,
   setDriveAccessToken,
+  type DomainAuthorizationStatus,
 } from '../services/googleDriveAuthService';
 import { openGoogleDriveBackupPicker } from '../services/googlePickerService';
 import { restoreBackupToFirestore } from '../firebase/budgetService';
@@ -161,8 +163,24 @@ export function SyncAndExportView({
   const [customEmailError, setCustomEmailError] = useState<string | null>(null);
   const [oauthIssue, setOauthIssue] = useState<'access_denied' | 'origin_mismatch' | 'scope_missing' | null>(null);
   const [copiedKey, setCopiedKey] = useState<'email' | 'origin' | null>(null);
+  const [domainAuthStatus, setDomainAuthStatus] = useState<DomainAuthorizationStatus | null>(null);
+  const [checkingDomainAuth, setCheckingDomainAuth] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const oauthConfig = getDriveOAuthConfig();
+
+  const verifyDomainAuth = useCallback(async () => {
+    setCheckingDomainAuth(true);
+    try {
+      const result = await checkFirebaseDomainAuthorized();
+      setDomainAuthStatus(result);
+    } finally {
+      setCheckingDomainAuth(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void verifyDomainAuth();
+  }, [verifyDomainAuth, isOnline]);
 
   useEffect(() => {
     const loaded = loadCustomDriveEmail(uid);
@@ -287,7 +305,7 @@ export function SyncAndExportView({
       } else if (err instanceof Error && err.message === 'OAUTH_ORIGIN_MISMATCH') {
         setOauthIssue('origin_mismatch');
         setErrorMsg(
-          'বর্তমান অ্যাপ ডোমেইনটি Firebase Authentication-এর Authorized domains তালিকায় নেই। নিচের লিংক থেকে এই ডোমেইনটি যুক্ত করুন।',
+          'বর্তমান অ্যাপ ডোমেইনটি Firebase Authentication-এর Authorized domains তালিকায় না থাকায় অথবা পপ-আপ অ্যাকশনটি অবৈধ হওয়ায় ("The requested action is invalid") সংযোগ হয়নি। নিচের ডোমেইনটি Firebase Authorized Domains-এ যুক্ত করে আবার চেষ্টা করুন।',
         );
       } else if (err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED') {
         setErrorMsg('Google Drive সেশন মেয়াদোত্তীর্ণ বা অসম্পূর্ণ। অনুগ্রহ করে আবার সংযুক্ত করুন।');
@@ -336,7 +354,7 @@ export function SyncAndExportView({
   const handleSaveAndConnectCustomEmail = async () => {
     const result = validateAndPersistCustomEmail();
     if (result === 'INVALID') return;
-    await handleConnectDrive(result ?? '', { selectAccount: true, forceConsent: Boolean(result) });
+    await handleConnectDrive(result ?? '', { selectAccount: true });
   };
 
   const handleClearCustomEmail = () => {
@@ -809,14 +827,21 @@ export function SyncAndExportView({
               )}
               {oauthIssue === 'origin_mismatch' && appOriginUrl && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono text-slate-900 break-all">{appOriginUrl}</span>
+                  <span className="font-mono text-slate-900 break-all">
+                    {typeof window !== 'undefined' ? window.location.hostname : appOriginUrl}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => void handleCopyText(appOriginUrl, 'origin')}
+                    onClick={() =>
+                      void handleCopyText(
+                        typeof window !== 'undefined' ? window.location.hostname : appOriginUrl,
+                        'origin',
+                      )
+                    }
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer shrink-0"
                   >
                     <Copy className="w-3 h-3" />
-                    {copiedKey === 'origin' ? 'URL কপি হয়েছে' : 'URL কপি করুন'}
+                    {copiedKey === 'origin' ? 'ডোমেইন কপি হয়েছে' : 'ডোমেইন কপি করুন'}
                   </button>
                 </div>
               )}
@@ -1023,6 +1048,44 @@ export function SyncAndExportView({
                     <p className="text-[10.5px] text-slate-500 leading-relaxed">
                       Google Drive সংযোগ এখন Firebase Auth পপ-আপের (<span className="font-mono">{oauthConfig.authDomain}</span>) মাধ্যমে স্বয়ংক্রিয়ভাবে পরিচালিত হয়, তাই প্রিভিউ/শেয়ার করা URL-এ <span className="font-mono">Error 400: origin_mismatch</span> আর হবে না এবং মূল অ্যাপের লগইন সেশনও অপরিবর্তিত থাকবে।
                     </p>
+                    {domainAuthStatus?.authorized === false && domainAuthStatus.hostname && (
+                      <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 space-y-2">
+                        <div className="flex items-start gap-1.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
+                          <span>
+                            বর্তমান ডোমেইন (<span className="font-mono font-semibold">{domainAuthStatus.hostname}</span>) Firebase Authentication-এর <strong>Authorized domains</strong> তালিকায় এখনো নেই। Android APK বা <span className="font-mono">localhost</span> থেকে সিঙ্ক চালু করতে একবার এই ডোমেইনটি যুক্ত করুন।
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText(domainAuthStatus.hostname, 'origin')}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-amber-300 rounded-md cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" />
+                            {copiedKey === 'origin' ? `${domainAuthStatus.hostname} কপি হয়েছে` : `${domainAuthStatus.hostname} কপি`}
+                          </button>
+                          <a
+                            href={oauthConfig.firebaseAuthDomainsUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-white bg-[#0F766E] hover:bg-[#0D9488] rounded-md"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            Firebase Settings খুলুন
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void verifyDomainAuth()}
+                            disabled={checkingDomainAuth}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 disabled:opacity-60 rounded-md cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${checkingDomainAuth ? 'animate-spin' : ''}`} />
+                            পুনরায় যাচাই
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 

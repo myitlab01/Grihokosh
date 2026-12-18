@@ -3,13 +3,13 @@ import {
   browserPopupRedirectResolver,
   getAuth,
   GoogleAuthProvider,
-  initializeAuth,
-  inMemoryPersistence,
+  reauthenticateWithPopup,
   signInWithPopup,
   signOut,
   type Auth,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { auth as primaryAuth } from '../firebase/config';
 
 export const DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -23,10 +23,9 @@ let cachedDriveAccessToken: string | null = null;
 let cachedDriveTokenExpiresAt = 0;
 let cachedGrantedScopes: string[] = [];
 
-// Dedicated secondary Firebase Auth instance with in-memory persistence so switching
-// or connecting a custom Gmail ID for Google Drive NEVER alters the main app/Firestore user session.
-// Using Firebase Auth's popup handler (authDomain) automatically avoids Google Identity Services
-// "Error 400: origin_mismatch" errors on dynamic preview/shared URLs.
+// Dedicated secondary Firebase Auth instance using default browser persistence (NOT inMemoryPersistence,
+// which breaks Firebase's /__/auth/handler popup state handoff with "The requested action is invalid").
+// Keeping a separate named app isolates Drive OAuth from the main app/Firestore user session.
 let driveAuthInstance: Auth | null = null;
 
 function getDriveAuth(): Auth {
@@ -46,15 +45,7 @@ function getDriveAuth(): Auth {
     }
   }
 
-  try {
-    driveAuthInstance = initializeAuth(driveApp, {
-      persistence: inMemoryPersistence,
-      popupRedirectResolver: browserPopupRedirectResolver,
-    });
-  } catch {
-    driveAuthInstance = getAuth(driveApp);
-  }
-
+  driveAuthInstance = getAuth(driveApp);
   return driveAuthInstance;
 }
 
@@ -137,6 +128,45 @@ export function getDriveOAuthConfig(): DriveOAuthConfigInfo {
   };
 }
 
+export interface DomainAuthorizationStatus {
+  hostname: string;
+  authorized: boolean | null;
+  authorizedDomains: string[];
+}
+
+export async function checkFirebaseDomainAuthorized(): Promise<DomainAuthorizationStatus> {
+  const hostname =
+    typeof window !== 'undefined' ? window.location.hostname.trim().toLowerCase() : '';
+  if (!hostname || !firebaseConfig.apiKey) {
+    return { hostname, authorized: null, authorizedDomains: [] };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { hostname, authorized: null, authorizedDomains: [] };
+  }
+
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/projects?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+    );
+    if (!res.ok) {
+      return { hostname, authorized: null, authorizedDomains: [] };
+    }
+    const data = (await res.json()) as { authorizedDomains?: string[] };
+    const domains = Array.isArray(data.authorizedDomains)
+      ? data.authorizedDomains.map((d) => String(d).trim().toLowerCase()).filter(Boolean)
+      : [];
+    if (domains.length === 0) {
+      return { hostname, authorized: null, authorizedDomains: [] };
+    }
+    const isMatch = domains.some(
+      (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
+    );
+    return { hostname, authorized: isMatch, authorizedDomains: domains };
+  } catch {
+    return { hostname, authorized: null, authorizedDomains: [] };
+  }
+}
+
 async function verifyTokenScopesAndExpiry(
   accessToken: string,
 ): Promise<{ expiresIn: number; scopes: string[] }> {
@@ -164,31 +194,35 @@ export async function connectGoogleDrive(
     throw new Error('ইন্টারনেট সংযোগ পাওয়া যায়নি। অনলাইন হয়ে আবার চেষ্টা করুন।');
   }
 
-  const driveAuth = getDriveAuth();
   const provider = new GoogleAuthProvider();
   for (const scope of DRIVE_SCOPES) {
     provider.addScope(scope);
   }
 
   const normalizedHint = loginHint?.trim().toLowerCase() || undefined;
-  const customParams: Record<string, string> = {};
-
-  if (options?.forceConsent && options?.selectAccount) {
-    customParams.prompt = 'consent select_account';
-  } else if (options?.forceConsent) {
-    customParams.prompt = 'consent';
-  } else if (options?.selectAccount || !normalizedHint) {
-    customParams.prompt = 'select_account';
-  }
+  const customParams: Record<string, string> = {
+    // Use a single standard OAuth prompt value to prevent Firebase /__/auth/handler bad-request errors
+    prompt: options?.forceConsent ? 'consent' : 'select_account',
+  };
   if (normalizedHint) {
     customParams.login_hint = normalizedHint;
   }
-  if (Object.keys(customParams).length > 0) {
-    provider.setCustomParameters(customParams);
-  }
+  provider.setCustomParameters(customParams);
+
+  const primaryUser = primaryAuth.currentUser;
+  const primaryEmail = primaryUser?.email?.trim().toLowerCase();
+  const shouldUsePrimaryUser = Boolean(
+    primaryUser &&
+      normalizedHint &&
+      primaryEmail === normalizedHint &&
+      !options?.selectAccount,
+  );
 
   try {
-    const result = await signInWithPopup(driveAuth, provider);
+    const result = shouldUsePrimaryUser && primaryUser
+      ? await reauthenticateWithPopup(primaryUser, provider, browserPopupRedirectResolver)
+      : await signInWithPopup(getDriveAuth(), provider, browserPopupRedirectResolver);
+
     const credential = GoogleAuthProvider.credentialFromResult(result);
     const accessToken = credential?.accessToken;
 
@@ -222,7 +256,12 @@ export async function connectGoogleDrive(
     if (code === 'auth/network-request-failed') {
       throw new Error('ইন্টারনেট সংযোগ পাওয়া যায়নি। অনলাইন হয়ে আবার চেষ্টা করুন।');
     }
-    if (code === 'auth/unauthorized-domain' || message.includes('origin_mismatch')) {
+    if (
+      code === 'auth/unauthorized-domain' ||
+      code === 'auth/bad-request' ||
+      message.includes('origin_mismatch') ||
+      message.includes('requested action is invalid')
+    ) {
       throw new Error('OAUTH_ORIGIN_MISMATCH');
     }
     if (
@@ -231,6 +270,11 @@ export async function connectGoogleDrive(
       message.includes('access_denied')
     ) {
       throw new Error('OAUTH_ACCESS_DENIED');
+    }
+    if (code === 'auth/user-mismatch') {
+      throw new Error(
+        'ভিন্ন Google অ্যাকাউন্ট নির্বাচন করা হয়েছে। নির্ধারিত Gmail আইডিটি বেছে আবার চেষ্টা করুন।',
+      );
     }
     if (code === 'auth/operation-not-supported-in-this-environment') {
       throw new Error(
