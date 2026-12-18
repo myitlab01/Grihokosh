@@ -116,6 +116,29 @@ export function disconnectGoogleDrive(): void {
   }
 }
 
+export interface DriveOAuthConfigInfo {
+  isConfigured: boolean;
+  projectId: string;
+  clientId: string;
+  scopes: readonly string[];
+  consentConsoleUrl: string;
+  credentialsConsoleUrl: string;
+}
+
+export function getDriveOAuthConfig(): DriveOAuthConfigInfo {
+  const projectId = firebaseConfig.projectId || '';
+  const clientId = firebaseConfig.oAuthClientId || '';
+  const projectQuery = projectId ? `?project=${encodeURIComponent(projectId)}` : '';
+  return {
+    isConfigured: Boolean(clientId),
+    projectId,
+    clientId,
+    scopes: DRIVE_SCOPES,
+    consentConsoleUrl: `https://console.cloud.google.com/auth/audience${projectQuery}`,
+    credentialsConsoleUrl: `https://console.cloud.google.com/apis/credentials${projectQuery}`,
+  };
+}
+
 export async function connectGoogleDrive(
   loginHint?: string,
   options?: { forceConsent?: boolean; selectAccount?: boolean },
@@ -151,8 +174,19 @@ export async function connectGoogleDrive(
         settled = true;
 
         if (response.error) {
+          const desc = (response.error_description || '').toLowerCase();
           if (response.error === 'access_denied') {
-            reject(new Error('Google Drive-এর অনুমতি বাতিল করা হয়েছে।'));
+            reject(new Error('OAUTH_ACCESS_DENIED'));
+            return;
+          }
+          if (
+            response.error === 'invalid_origin' ||
+            response.error === 'origin_mismatch' ||
+            response.error === 'redirect_uri_mismatch' ||
+            desc.includes('origin') ||
+            desc.includes('redirect_uri')
+          ) {
+            reject(new Error('OAUTH_ORIGIN_MISMATCH'));
             return;
           }
           reject(
@@ -199,6 +233,11 @@ export async function connectGoogleDrive(
         }
         if (err.type === 'popup_closed') {
           reject(new Error('Google Drive সংযোগের পপ-আপটি বন্ধ করা হয়েছে।'));
+          return;
+        }
+        const msg = (err.message || '').toLowerCase();
+        if (msg.includes('origin') || msg.includes('redirect_uri')) {
+          reject(new Error('OAUTH_ORIGIN_MISMATCH'));
           return;
         }
         reject(new Error(err.message || 'Google Drive সংযোগ সম্পন্ন করা যায়নি।'));
