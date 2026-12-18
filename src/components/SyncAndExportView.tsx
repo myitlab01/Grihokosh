@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
   AlertCircle,
+  ArrowLeftRight,
+  Check,
   CheckCircle2,
   Clock,
   Cloud,
@@ -11,6 +13,7 @@ import {
   FileJson,
   FolderSearch,
   LogOut,
+  Mail,
   RefreshCw,
   Smartphone,
   Upload,
@@ -88,6 +91,44 @@ function formatIsoDateBn(iso?: string): string {
   return toBnDigits(formatted);
 }
 
+function getCustomDriveEmailStorageKey(uid: string): string {
+  return `grihakosh_drive_custom_email_${uid}`;
+}
+
+function normalizeEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function isValidEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+function loadCustomDriveEmail(uid: string): string {
+  if (!uid || typeof window === 'undefined') return '';
+  try {
+    const raw = window.localStorage.getItem(getCustomDriveEmailStorageKey(uid));
+    if (!raw) return '';
+    return isValidEmail(raw) ? normalizeEmail(raw) : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveCustomDriveEmail(uid: string, email: string): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    const key = getCustomDriveEmailStorageKey(uid);
+    const normalized = normalizeEmail(email);
+    if (!normalized) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, normalized);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 export function SyncAndExportView({
   uid,
   workspace,
@@ -111,9 +152,27 @@ export function SyncAndExportView({
   const [downloadingKotlinZip, setDownloadingKotlinZip] = useState(false);
   const [loadingLocalBackup, setLoadingLocalBackup] = useState(false);
   const [isDraggingBackup, setIsDraggingBackup] = useState(false);
+  const [customEmailInput, setCustomEmailInput] = useState(() => loadCustomDriveEmail(uid));
+  const [savedCustomEmail, setSavedCustomEmail] = useState(() => loadCustomDriveEmail(uid));
+  const [editingCustomEmail, setEditingCustomEmail] = useState(false);
+  const [customEmailError, setCustomEmailError] = useState<string | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const resolvedLoginHint = driveUser?.emailAddress || auth.currentUser?.email || undefined;
+  useEffect(() => {
+    const loaded = loadCustomDriveEmail(uid);
+    setCustomEmailInput(loaded);
+    setSavedCustomEmail(loaded);
+    setCustomEmailError(null);
+    setEditingCustomEmail(false);
+  }, [uid]);
+
+  const resolvedLoginHint =
+    savedCustomEmail || driveUser?.emailAddress || auth.currentUser?.email || undefined;
+  const connectedEmail = driveUser?.emailAddress ? normalizeEmail(driveUser.emailAddress) : '';
+  const hasEmailMismatch = Boolean(
+    driveConnected && savedCustomEmail && connectedEmail && savedCustomEmail !== connectedEmail,
+  );
+  const targetSyncEmail = driveUser?.emailAddress || savedCustomEmail || auth.currentUser?.email || '';
 
   const ensureDriveToken = useCallback(async (): Promise<string> => {
     const existing = getDriveAccessToken();
@@ -121,10 +180,12 @@ export function SyncAndExportView({
       setDriveConnected(true);
       return existing;
     }
-    const freshToken = await connectGoogleDrive(resolvedLoginHint);
+    const freshToken = await connectGoogleDrive(resolvedLoginHint, {
+      selectAccount: Boolean(savedCustomEmail),
+    });
     setDriveConnected(true);
     return freshToken;
-  }, [resolvedLoginHint]);
+  }, [resolvedLoginHint, savedCustomEmail]);
 
   const refreshDriveStatus = useCallback(async () => {
     const token = getDriveAccessToken();
@@ -161,28 +222,48 @@ export function SyncAndExportView({
     }
   }, [refreshDriveStatus, autoSync.syncCompletedCount]);
 
-  const handleConnectDrive = async () => {
+  const handleConnectDrive = async (
+    overrideEmail?: string,
+    options?: { selectAccount?: boolean; forceConsent?: boolean },
+  ) => {
     setErrorMsg(null);
     setStatusMsg(null);
+    setCustomEmailError(null);
     setCheckingDrive(true);
+    const targetHint = overrideEmail !== undefined ? overrideEmail.trim() || undefined : resolvedLoginHint;
+    const expectedEmail = targetHint ? normalizeEmail(targetHint) : '';
     try {
-      const token = await connectGoogleDrive(resolvedLoginHint);
+      const token = await connectGoogleDrive(targetHint, {
+        selectAccount: options?.selectAccount ?? (Boolean(expectedEmail) && !driveConnected),
+        forceConsent: options?.forceConsent,
+      });
       const [, profile] = await Promise.all([
         listDriveBackupFiles(token),
         getDriveUserProfile(token),
       ]);
       if (profile) setDriveUser(profile);
       setDriveConnected(true);
+      setEditingCustomEmail(false);
       autoSync.notifyDriveConnected();
-      setStatusMsg(
-        profile?.emailAddress
-          ? `Google Drive সফলভাবে সংযুক্ত হয়েছে (${profile.emailAddress})।`
-          : 'Google Drive সফলভাবে সংযুক্ত হয়েছে।',
-      );
+
+      const actualEmail = profile?.emailAddress ? normalizeEmail(profile.emailAddress) : '';
+      if (savedCustomEmail && actualEmail && actualEmail !== savedCustomEmail) {
+        setStatusMsg(
+          `Google Drive সংযুক্ত হয়েছে (${profile?.emailAddress}), তবে আপনার নির্ধারিত কাস্টম Gmail ছিল ${savedCustomEmail}।`,
+        );
+      } else {
+        setStatusMsg(
+          profile?.emailAddress
+            ? `Google Drive সফলভাবে সংযুক্ত হয়েছে (${profile.emailAddress})।`
+            : 'Google Drive সফলভাবে সংযুক্ত হয়েছে।',
+        );
+      }
     } catch (err) {
-      setDriveAccessToken(null);
-      setDriveUser(null);
-      setDriveConnected(false);
+      if (!driveConnected) {
+        setDriveAccessToken(null);
+        setDriveUser(null);
+        setDriveConnected(false);
+      }
       if (err instanceof Error && err.message === 'DRIVE_SCOPE_MISSING') {
         setErrorMsg(
           'Google Drive-এ ফাইল সংরক্ষণের অনুমতি দেওয়া হয়নি। অনুগ্রহ করে পপ-আপে Drive অ্যাক্সেসের অপশনে টিক দিয়ে Continue চাপুন।',
@@ -195,6 +276,54 @@ export function SyncAndExportView({
     } finally {
       setCheckingDrive(false);
     }
+  };
+
+  const validateAndPersistCustomEmail = (): string | null | 'INVALID' => {
+    const trimmed = customEmailInput.trim();
+    if (!trimmed) {
+      setCustomEmailError(null);
+      setSavedCustomEmail('');
+      setCustomEmailInput('');
+      saveCustomDriveEmail(uid, '');
+      return null;
+    }
+    if (!isValidEmail(trimmed)) {
+      setCustomEmailError('সঠিক Gmail বা Google ইমেইল ঠিকানা লিখুন (যেমন: name@gmail.com)।');
+      return 'INVALID';
+    }
+    const normalized = normalizeEmail(trimmed);
+    setCustomEmailError(null);
+    setCustomEmailInput(normalized);
+    setSavedCustomEmail(normalized);
+    saveCustomDriveEmail(uid, normalized);
+    return normalized;
+  };
+
+  const handleSaveCustomEmailOnly = () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    const result = validateAndPersistCustomEmail();
+    if (result === 'INVALID') return;
+    setEditingCustomEmail(false);
+    setStatusMsg(
+      result
+        ? `কাস্টম Google Drive Gmail সংরক্ষিত হয়েছে: ${result}`
+        : 'কাস্টম Gmail সরানো হয়েছে — সংযোগের সময় যেকোনো Google অ্যাকাউন্ট নির্বাচন করতে পারবেন।',
+    );
+  };
+
+  const handleSaveAndConnectCustomEmail = async () => {
+    const result = validateAndPersistCustomEmail();
+    if (result === 'INVALID') return;
+    await handleConnectDrive(result ?? '', { selectAccount: true });
+  };
+
+  const handleClearCustomEmail = () => {
+    setCustomEmailInput('');
+    setSavedCustomEmail('');
+    setCustomEmailError(null);
+    saveCustomDriveEmail(uid, '');
+    setStatusMsg('কাস্টম Gmail আইডি মুছে ফেলা হয়েছে।');
   };
 
   const handleDisconnectDrive = () => {
@@ -239,7 +368,9 @@ export function SyncAndExportView({
 
       autoSync.markManualSyncSuccess(created);
       setStatusMsg(
-        `তারিখ ও সময় অনুযায়ী নতুন ব্যাকআপ (${created.name}) Google Drive-এ সংরক্ষিত হয়েছে।`,
+        `তারিখ ও সময় অনুযায়ী নতুন ব্যাকআপ (${created.name})${
+          driveUser?.emailAddress ? ` [${driveUser.emailAddress}]` : ''
+        } Google Drive-এ সংরক্ষিত হয়েছে।`,
       );
     } catch (err) {
       if (err instanceof Error && err.message === 'DRIVE_SCOPE_MISSING') {
@@ -335,14 +466,28 @@ export function SyncAndExportView({
   const handleRestoreWithGooglePicker = async () => {
     setErrorMsg(null);
     setStatusMsg(null);
+
+    let activeHint = resolvedLoginHint;
+    let shouldSelectAccount = Boolean(savedCustomEmail);
+    if (!driveConnected && customEmailInput.trim()) {
+      const validated = validateAndPersistCustomEmail();
+      if (validated === 'INVALID') return;
+      if (validated) {
+        activeHint = validated;
+        shouldSelectAccount = true;
+      }
+    }
+
     setOpeningPicker(true);
     try {
       let token = getDriveAccessToken();
       if (!token || !hasDrivePickerScope()) {
-        token = await connectGoogleDrive(
-          resolvedLoginHint,
-          token ? { forceConsent: true } : undefined,
-        );
+        token = await connectGoogleDrive(activeHint, {
+          forceConsent: Boolean(token),
+          selectAccount: shouldSelectAccount,
+        });
+        const profile = await getDriveUserProfile(token);
+        if (profile) setDriveUser(profile);
         setDriveConnected(true);
         autoSync.notifyDriveConnected();
       }
@@ -698,14 +843,72 @@ export function SyncAndExportView({
 
             {/* Direct Google Drive OAuth Sync */}
             {!driveConnected ? (
-              <div className="p-5 bg-slate-50 border border-slate-200 rounded-xl space-y-3 text-center">
-                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Google Drive সংযুক্ত করলে প্রতিটি সিঙ্কে বর্তমান তারিখ ও সময় অনুযায়ী (<span className="font-mono font-semibold text-slate-800">grihakosh-DD-MM-YYYY(hh:mm:ss am/pm).json</span>) ব্যাকআপ ফাইল তৈরি হবে অথবা Google Picker দিয়ে যেকোনো ব্যাকআপ ফাইল বেছে রিস্টোর করতে পারবেন।
+              <div className="p-4 sm:p-5 bg-slate-50 border border-slate-200 rounded-xl space-y-4">
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed text-center">
+                  Google Drive সংযুক্ত করলে প্রতিটি সিঙ্কে বর্তমান তারিখ ও সময় অনুযায়ী (<span className="font-mono font-semibold text-slate-800">grihakosh-DD-MM-YYYY(hh:mm:ss am/pm).json</span>) ব্যাকআপ ফাইল তৈরি হবে। চাইলে নিজের পছন্দমতো যেকোনো কাস্টম Gmail আইডি ব্যবহার করতে পারবেন।
                 </p>
+
+                {/* Custom Gmail ID Input */}
+                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="custom-drive-gmail"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-[#0F766E]" />
+                      কাস্টম Gmail আইডি (ঐচ্ছিক)
+                    </label>
+                    {(savedCustomEmail || customEmailInput) && (
+                      <button
+                        type="button"
+                        onClick={handleClearCustomEmail}
+                        className="text-[11px] font-medium text-slate-500 hover:text-red-600 cursor-pointer"
+                      >
+                        মুছুন
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      id="custom-drive-gmail"
+                      type="email"
+                      value={customEmailInput}
+                      onChange={(e) => {
+                        setCustomEmailInput(e.target.value);
+                        if (customEmailError) setCustomEmailError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleSaveAndConnectCustomEmail();
+                        }
+                      }}
+                      placeholder="যেমন: mybackup@gmail.com"
+                      autoComplete="email"
+                      className="flex-1 px-3 py-2 text-xs sm:text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveCustomEmailOnly}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer shrink-0"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      সেভ
+                    </button>
+                  </div>
+                  {customEmailError ? (
+                    <p className="text-[11px] text-red-600 font-medium">{customEmailError}</p>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      অ্যাপে লগইন করা ইমেইল ছাড়াও অন্য কোনো নির্দিষ্ট Gmail আইডির Google Drive-এ সিঙ্ক করতে চাইলে এখানে সেই Gmail লিখুন।
+                    </p>
+                  )}
+                </div>
+
                 <div className="flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => void handleConnectDrive()}
+                    onClick={() => void handleSaveAndConnectCustomEmail()}
                     disabled={checkingDrive || openingPicker || !isOnline}
                     className="inline-flex items-center justify-center gap-2.5 px-5 py-2.5 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-xl transition-colors cursor-pointer shadow-xs"
                   >
@@ -728,7 +931,11 @@ export function SyncAndExportView({
                       />
                     </svg>
                     <span>
-                      {checkingDrive ? 'সংযোগ করা হচ্ছে...' : 'Google Drive সংযুক্ত করুন'}
+                      {checkingDrive
+                        ? 'সংযোগ করা হচ্ছে...'
+                        : customEmailInput.trim() && isValidEmail(customEmailInput)
+                        ? `${normalizeEmail(customEmailInput)} দিয়ে সংযুক্ত করুন`
+                        : 'Google Drive সংযুক্ত করুন'}
                     </span>
                   </button>
 
@@ -747,7 +954,7 @@ export function SyncAndExportView({
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-slate-800">
                       ফাইলের নাম ফরম্যাট:{' '}
@@ -755,12 +962,127 @@ export function SyncAndExportView({
                         grihakosh-DD-MM-YYYY(hh:mm:ss am/pm).json
                       </span>
                     </span>
-                    <span className="text-emerald-700 font-semibold">
+                    <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+                      <Mail className="w-3.5 h-3.5 shrink-0" />
                       {driveUser?.emailAddress
                         ? `সংযুক্ত: ${driveUser.emailAddress}`
                         : 'Google Drive সংযুক্ত'}
                     </span>
                   </div>
+
+                  {/* Connected Custom Gmail Switcher */}
+                  {!editingCustomEmail ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                      <span className="text-slate-600">
+                        নির্ধারিত Gmail:{' '}
+                        <span className="font-mono font-semibold text-slate-800">
+                          {savedCustomEmail || driveUser?.emailAddress || 'ডিফল্ট Google অ্যাকাউন্ট'}
+                        </span>
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomEmailInput(savedCustomEmail || driveUser?.emailAddress || '');
+                            setCustomEmailError(null);
+                            setEditingCustomEmail(true);
+                          }}
+                          disabled={checkingDrive || syncingDrive}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0F766E] bg-white border border-[#0F766E]/25 hover:bg-[#CCFBF1]/40 rounded-lg cursor-pointer"
+                        >
+                          <Mail className="w-3 h-3" />
+                          কাস্টম Gmail পরিবর্তন
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleConnectDrive('', { selectAccount: true })}
+                          disabled={checkingDrive || syncingDrive || !isOnline}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+                        >
+                          <ArrowLeftRight className="w-3 h-3" />
+                          অ্যাকাউন্ট পাল্টান
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pt-2.5 border-t border-slate-200 space-y-2">
+                      <label
+                        htmlFor="switch-custom-drive-gmail"
+                        className="block text-[11px] font-semibold text-slate-800"
+                      >
+                        নতুন কাস্টম Gmail আইডি লিখুন
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          id="switch-custom-drive-gmail"
+                          type="email"
+                          value={customEmailInput}
+                          onChange={(e) => {
+                            setCustomEmailInput(e.target.value);
+                            if (customEmailError) setCustomEmailError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleSaveAndConnectCustomEmail();
+                            }
+                          }}
+                          placeholder="যেমন: another@gmail.com"
+                          autoComplete="email"
+                          className="flex-1 px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveAndConnectCustomEmail()}
+                          disabled={checkingDrive || syncingDrive || !isOnline}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold text-white bg-[#0F766E] hover:bg-[#0D9488] disabled:opacity-60 rounded-lg cursor-pointer shrink-0"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                          সংযুক্ত করুন
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveCustomEmailOnly}
+                          disabled={checkingDrive || syncingDrive}
+                          className="inline-flex items-center justify-center gap-1 px-3 py-2 text-[11px] font-semibold text-slate-700 bg-slate-200 hover:bg-slate-300 rounded-lg cursor-pointer shrink-0"
+                        >
+                          সেভ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomEmailInput(savedCustomEmail);
+                            setCustomEmailError(null);
+                            setEditingCustomEmail(false);
+                          }}
+                          className="inline-flex items-center justify-center px-2.5 py-2 text-[11px] font-medium text-slate-600 hover:text-slate-900 rounded-lg cursor-pointer shrink-0"
+                        >
+                          বাতিল
+                        </button>
+                      </div>
+                      {customEmailError && (
+                        <p className="text-[11px] text-red-600 font-medium">{customEmailError}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {hasEmailMismatch && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
+                      <span className="text-[11px] leading-relaxed">
+                        সতর্কতা: নির্ধারিত কাস্টম Gmail <span className="font-mono font-semibold">{savedCustomEmail}</span>, কিন্তু বর্তমানে <span className="font-mono font-semibold">{driveUser?.emailAddress}</span> সংযুক্ত আছে।
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleConnectDrive(savedCustomEmail, { selectAccount: true })}
+                        disabled={checkingDrive || syncingDrive || !isOnline}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg cursor-pointer shrink-0"
+                      >
+                        <ArrowLeftRight className="w-3 h-3" />
+                        {savedCustomEmail}-এ যান
+                      </button>
+                    </div>
+                  )}
+
                   <p className="text-slate-500">
                     প্রতিটি সিঙ্কে বর্তমান তারিখ ও সময় অনুযায়ী আলাদা ফাইল তৈরি হয়ে সংরক্ষিত থাকে। চাইলে Google Picker দিয়ে পুরনো যেকোনো ব্যাকআপ ফাইল বেছে রিস্টোর করতে পারবেন।
                   </p>
@@ -884,6 +1206,12 @@ export function SyncAndExportView({
                         {autoSync.settings.lastSyncedFileName
                           ? ` (${autoSync.settings.lastSyncedFileName})`
                           : ''}
+                      </p>
+                    )}
+                    {targetSyncEmail && (
+                      <p className="text-slate-500">
+                        টার্গেট Drive Gmail:{' '}
+                        <span className="font-mono font-medium text-slate-700">{targetSyncEmail}</span>
                       </p>
                     )}
                     {!driveConnected && (

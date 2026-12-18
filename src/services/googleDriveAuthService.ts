@@ -118,7 +118,7 @@ export function disconnectGoogleDrive(): void {
 
 export async function connectGoogleDrive(
   loginHint?: string,
-  options?: { forceConsent?: boolean },
+  options?: { forceConsent?: boolean; selectAccount?: boolean },
 ): Promise<string> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('ইন্টারনেট সংযোগ পাওয়া যায়নি। অনলাইন হয়ে আবার চেষ্টা করুন।');
@@ -136,6 +136,8 @@ export async function connectGoogleDrive(
     throw new Error('Google OAuth ক্লায়েন্ট প্রস্তুত নয়।');
   }
 
+  const normalizedHint = loginHint?.trim().toLowerCase() || undefined;
+
   return new Promise<string>((resolve, reject) => {
     let settled = false;
 
@@ -143,7 +145,7 @@ export async function connectGoogleDrive(
       client_id: clientId,
       scope: DRIVE_SCOPES.join(' '),
       include_granted_scopes: false,
-      ...(loginHint ? { hint: loginHint } : {}),
+      ...(normalizedHint ? { hint: normalizedHint } : {}),
       callback: (response) => {
         if (settled) return;
         settled = true;
@@ -176,9 +178,7 @@ export async function connectGoogleDrive(
             : true;
 
         if (!hasAllRequiredScopes) {
-          reject(
-            new Error('DRIVE_SCOPE_MISSING'),
-          );
+          reject(new Error('DRIVE_SCOPE_MISSING'));
           return;
         }
 
@@ -206,13 +206,15 @@ export async function connectGoogleDrive(
     });
 
     const overrideConfig: { prompt?: string; hint?: string } = {};
-    if (options?.forceConsent) {
+    if (options?.forceConsent && options?.selectAccount) {
+      overrideConfig.prompt = 'consent select_account';
+    } else if (options?.forceConsent) {
       overrideConfig.prompt = 'consent';
-    } else if (!loginHint) {
+    } else if (options?.selectAccount || !normalizedHint) {
       overrideConfig.prompt = 'select_account';
     }
-    if (loginHint) {
-      overrideConfig.hint = loginHint;
+    if (normalizedHint) {
+      overrideConfig.hint = normalizedHint;
     }
 
     client.requestAccessToken(overrideConfig);
