@@ -58,6 +58,14 @@ import {
 } from '../services/driveSyncService';
 import { toBnDigits } from '../utils/formatters';
 import { PWAInstallButton } from './PWAInstallButton';
+import { AppsScriptBridgePanel } from './AppsScriptBridgePanel';
+import { NativeAndroidDrivePanel } from './NativeAndroidDrivePanel';
+import {
+  isAppsScriptBridgeConfigured,
+  loadAppsScriptBridgeConfig,
+  type AppsScriptBridgeConfig,
+} from '../services/appsScriptBridgeService';
+import { isNativeAndroidDriveAuthAvailable } from '../services/nativeGoogleDriveAuth';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import type { AutoDriveSyncController } from '../hooks/useAutoDriveSync';
 
@@ -165,6 +173,15 @@ export function SyncAndExportView({
   const [copiedKey, setCopiedKey] = useState<'email' | 'origin' | null>(null);
   const [domainAuthStatus, setDomainAuthStatus] = useState<DomainAuthorizationStatus | null>(null);
   const [checkingDomainAuth, setCheckingDomainAuth] = useState(false);
+  const [bridgeConfig, setBridgeConfig] = useState<AppsScriptBridgeConfig | null>(() =>
+    loadAppsScriptBridgeConfig(uid),
+  );
+  const [driveSyncMethod, setDriveSyncMethod] = useState<'apps_script' | 'native' | 'oauth'>(() => {
+    const hasBridge = isAppsScriptBridgeConfigured(loadAppsScriptBridgeConfig(uid));
+    if (hasBridge) return 'apps_script';
+    if (isNativeAndroidDriveAuthAvailable()) return 'native';
+    return getDriveAccessToken() ? 'oauth' : 'apps_script';
+  });
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const oauthConfig = getDriveOAuthConfig();
 
@@ -188,15 +205,19 @@ export function SyncAndExportView({
     setSavedCustomEmail(loaded);
     setCustomEmailError(null);
     setEditingCustomEmail(false);
+    setBridgeConfig(loadAppsScriptBridgeConfig(uid));
   }, [uid]);
 
+  const isBridgeActive = isAppsScriptBridgeConfigured(bridgeConfig);
   const resolvedLoginHint =
     savedCustomEmail || driveUser?.emailAddress || auth.currentUser?.email || undefined;
   const connectedEmail = driveUser?.emailAddress ? normalizeEmail(driveUser.emailAddress) : '';
   const hasEmailMismatch = Boolean(
     driveConnected && savedCustomEmail && connectedEmail && savedCustomEmail !== connectedEmail,
   );
-  const targetSyncEmail = driveUser?.emailAddress || savedCustomEmail || auth.currentUser?.email || '';
+  const targetSyncEmail = isBridgeActive
+    ? bridgeConfig?.connectedEmail || bridgeConfig?.customEmail || ''
+    : driveUser?.emailAddress || savedCustomEmail || auth.currentUser?.email || '';
 
   const ensureDriveToken = useCallback(async (): Promise<string> => {
     const existing = getDriveAccessToken();
@@ -947,8 +968,110 @@ export function SyncAndExportView({
               </div>
             )}
 
-            {/* Direct Google Drive OAuth Sync */}
-            {!driveConnected ? (
+            {/* Sync Method Switcher */}
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setDriveSyncMethod('apps_script');
+                  setErrorMsg(null);
+                }}
+                className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  driveSyncMethod === 'apps_script'
+                    ? 'bg-white text-[#0F766E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Apps Script ব্রিজ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDriveSyncMethod('native');
+                  setErrorMsg(null);
+                }}
+                className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  driveSyncMethod === 'native'
+                    ? 'bg-white text-[#0F766E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Android Native
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDriveSyncMethod('oauth');
+                  setErrorMsg(null);
+                }}
+                className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  driveSyncMethod === 'oauth'
+                    ? 'bg-white text-[#0F766E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                OAuth 2.0 (ওয়েব)
+              </button>
+            </div>
+
+            {driveSyncMethod === 'apps_script' ? (
+              <AppsScriptBridgePanel
+                uid={uid}
+                isOnline={isOnline}
+                workspace={workspace}
+                accounts={accounts}
+                budgets={budgets}
+                budgetItems={budgetItems}
+                expenses={expenses}
+                deposits={deposits}
+                defaultEmail={savedCustomEmail || auth.currentUser?.email || ''}
+                onStatus={setStatusMsg}
+                onError={setErrorMsg}
+                onBridgeChanged={(cfg) => {
+                  setBridgeConfig(cfg);
+                  if (cfg) {
+                    autoSync.notifyDriveConnected();
+                  }
+                }}
+                onManualSyncSuccess={(file) => autoSync.markManualSyncSuccess(file)}
+                onRequestRestore={(sourceLabel, backup) =>
+                  setConfirmModal({
+                    type: 'restore_backup',
+                    sourceLabel,
+                    backup,
+                  })
+                }
+              />
+            ) : driveSyncMethod === 'native' ? (
+              <NativeAndroidDrivePanel
+                uid={uid}
+                isOnline={isOnline}
+                workspace={workspace}
+                accounts={accounts}
+                budgets={budgets}
+                budgetItems={budgetItems}
+                expenses={expenses}
+                deposits={deposits}
+                defaultEmail={savedCustomEmail || auth.currentUser?.email || ''}
+                onStatus={setStatusMsg}
+                onError={setErrorMsg}
+                onConnectedChange={(isConn, userProfile) => {
+                  setDriveConnected(isConn);
+                  setDriveUser(userProfile);
+                  if (isConn) {
+                    autoSync.notifyDriveConnected();
+                  }
+                }}
+                onManualSyncSuccess={(file) => autoSync.markManualSyncSuccess(file)}
+                onRequestRestore={(sourceLabel, backup) =>
+                  setConfirmModal({
+                    type: 'restore_backup',
+                    sourceLabel,
+                    backup,
+                  })
+                }
+              />
+            ) : !driveConnected ? (
               <div className="p-4 sm:p-5 bg-slate-50 border border-slate-200 rounded-xl space-y-4">
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed text-center">
                   Google Drive সংযুক্ত করলে প্রতিটি সিঙ্কে বর্তমান তারিখ ও সময় অনুযায়ী (<span className="font-mono font-semibold text-slate-800">grihakosh-DD-MM-YYYY(hh:mm:ss am/pm).json</span>) ব্যাকআপ ফাইল তৈরি হবে। চাইলে নিজের পছন্দমতো যেকোনো কাস্টম Gmail আইডি ব্যবহার করতে পারবেন।
@@ -1356,20 +1479,33 @@ export function SyncAndExportView({
                     <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
                     অটো সিঙ্ক চলছে...
                   </p>
-                ) : autoSync.pendingNeedReconnect ||
-                  (!driveConnected && autoSync.settings.lastStatus === 'auth_required') ? (
+                ) : !isBridgeActive &&
+                  (autoSync.pendingNeedReconnect ||
+                    (!driveConnected && autoSync.settings.lastStatus === 'auth_required')) ? (
                   <div className="space-y-1.5">
                     <p className="text-amber-700 font-medium">
-                      রাত ১১টার পরের অটো সিঙ্ক অপেক্ষমাণ — Google Drive সংযুক্ত করলেই স্বয়ংক্রিয় সিঙ্ক সম্পন্ন হবে।
+                      রাত ১১টার পরের অটো সিঙ্ক অপেক্ষমাণ — Apps Script ব্রিজ অথবা Google Drive OAuth সংযুক্ত করলেই স্বয়ংক্রিয় সিঙ্ক সম্পন্ন হবে।
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => void handleConnectDrive()}
-                      disabled={checkingDrive}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#0F766E] bg-white border border-[#0F766E]/30 hover:bg-[#CCFBF1]/40 rounded-lg cursor-pointer"
-                    >
-                      Google Drive সংযুক্ত করে সিঙ্ক করুন
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDriveSyncMethod('apps_script')}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D9488] rounded-lg cursor-pointer"
+                      >
+                        Apps Script ব্রিজ সেটআপ করুন
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDriveSyncMethod('oauth');
+                          void handleConnectDrive();
+                        }}
+                        disabled={checkingDrive}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#0F766E] bg-white border border-[#0F766E]/30 hover:bg-[#CCFBF1]/40 rounded-lg cursor-pointer"
+                      >
+                        OAuth দিয়ে সংযুক্ত করুন
+                      </button>
+                    </div>
                   </div>
                 ) : autoSync.settings.lastStatus === 'error' && autoSync.settings.lastError ? (
                   <p className="text-red-700">
@@ -1384,6 +1520,11 @@ export function SyncAndExportView({
                         ? 'চালু আছে · পরবর্তী অটো সিঙ্ক আগামীকাল রাত ১১:০০-টায়'
                         : 'চালু আছে · পরবর্তী অটো সিঙ্ক আজ রাত ১১:০০-টায়'}
                     </p>
+                    {isBridgeActive && (
+                      <p className="text-[#0F766E] font-medium">
+                        মাধ্যম: Google Apps Script ব্রিজ (স্থায়ী সংযোগ, OAuth পপ-আপ প্রয়োজন নেই)
+                      </p>
+                    )}
                     {autoSync.settings.lastSyncedAt && (
                       <p className="text-slate-500">
                         সর্বশেষ অটো সিঙ্ক: {formatIsoDateBn(autoSync.settings.lastSyncedAt)}
@@ -1398,9 +1539,9 @@ export function SyncAndExportView({
                         <span className="font-mono font-medium text-slate-700">{targetSyncEmail}</span>
                       </p>
                     )}
-                    {!driveConnected && (
+                    {!driveConnected && !isBridgeActive && (
                       <p className="text-slate-500">
-                        অটো সিঙ্ক স্বয়ংক্রিয়ভাবে চলতে Google Drive সংযুক্ত রাখুন।
+                        অটো সিঙ্ক স্বয়ংক্রিয়ভাবে চলতে Apps Script ব্রিজ অথবা Google Drive OAuth সংযুক্ত রাখুন।
                       </p>
                     )}
                   </div>

@@ -7,7 +7,16 @@ import type {
   MonthlyBudget,
   UserWorkspace,
 } from '../types/budget';
-import { getDriveAccessToken, setDriveAccessToken } from '../services/googleDriveAuthService';
+import {
+  getDriveAccessToken,
+  setDriveAccessToken,
+  trySilentNativeDriveConnect,
+} from '../services/googleDriveAuthService';
+import {
+  isAppsScriptBridgeConfigured,
+  loadAppsScriptBridgeConfig,
+  uploadBackupViaAppsScript,
+} from '../services/appsScriptBridgeService';
 import {
   buildFamilyBudgetBackupPayload,
   uploadDriveBackup,
@@ -228,8 +237,13 @@ export function useAutoDriveSync({
       return;
     }
 
-    const token = getDriveAccessToken();
-    if (!token) {
+    const bridgeConfig = loadAppsScriptBridgeConfig(uid);
+    const hasBridge = isAppsScriptBridgeConfigured(bridgeConfig);
+    let token = hasBridge ? null : getDriveAccessToken();
+    if (!hasBridge && !token) {
+      token = await trySilentNativeDriveConnect(uid);
+    }
+    if (!hasBridge && !token) {
       setPendingNeedReconnect(true);
       commitSettings((prev) =>
         prev.lastStatus === 'auth_required'
@@ -264,7 +278,10 @@ export function useAutoDriveSync({
         syncDate,
       });
 
-      const uploaded = await uploadDriveBackup(token, payload, 'auto', syncDate);
+      const uploaded =
+        hasBridge && bridgeConfig
+          ? await uploadBackupViaAppsScript(bridgeConfig, payload, 'auto', syncDate)
+          : await uploadDriveBackup(token as string, payload, 'auto', syncDate);
 
       commitSettings((prev) => ({
         ...prev,
