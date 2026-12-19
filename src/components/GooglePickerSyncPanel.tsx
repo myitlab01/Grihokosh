@@ -136,7 +136,9 @@ export function GooglePickerSyncPanel({
       if (msg === 'DRIVE_SCOPE_MISSING') {
         onError('Google Drive ও Google Picker-এর সব অনুমতি দেওয়া হয়নি। অনুগ্রহ করে আবার চেষ্টা করে অনুমতি দিন।');
       } else if (msg === 'OAUTH_ORIGIN_MISMATCH') {
-        onError('বর্তমান ডোমেইনটি Firebase Authorized Domains-এ যুক্ত নেই। APK থেকে ব্যবহার করতে Apps Script ব্রিজ বা Android Native ট্যাব ব্যবহার করুন।');
+        onError('বর্তমান ডোমেইনটি Firebase Authorized Domains-এ যুক্ত নেই। APK থেকে ঝামেলা ছাড়া সিঙ্ক করতে Apps Script ব্রিজ ট্যাব ব্যবহার করুন।');
+      } else if (msg === 'OAUTH_ACCESS_DENIED') {
+        onError('Google OAuth অনুমতি বাতিল বা ব্লক করা হয়েছে। Google Cloud Console-এ অ্যাপটি Testing মোডে থাকলে আপনার Gmail আইডিটি Test users-এ যুক্ত করুন।');
       } else {
         onError(msg);
       }

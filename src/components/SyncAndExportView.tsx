@@ -30,7 +30,6 @@ import type {
   MonthlyBudget,
   UserWorkspace,
 } from '../types/budget';
-import type { User } from 'firebase/auth';
 import { auth } from '../firebase/config';
 import {
   checkFirebaseDomainAuthorized,
@@ -60,27 +59,17 @@ import {
 import { toBnDigits } from '../utils/formatters';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AppsScriptBridgePanel } from './AppsScriptBridgePanel';
-import { NativeAndroidDrivePanel } from './NativeAndroidDrivePanel';
 import { GooglePickerSyncPanel } from './GooglePickerSyncPanel';
-import { DropboxSyncPanel } from './DropboxSyncPanel';
-import { FirebaseCloudSyncPanel } from './FirebaseCloudSyncPanel';
 import {
   isAppsScriptBridgeConfigured,
   loadAppsScriptBridgeConfig,
   type AppsScriptBridgeConfig,
 } from '../services/appsScriptBridgeService';
-import {
-  isDropboxConfiguredAndLinked,
-  loadDropboxConfig,
-} from '../services/dropboxSyncService';
-import { isNativeAndroidDriveAuthAvailable } from '../services/nativeGoogleDriveAuth';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import type { AutoDriveSyncController } from '../hooks/useAutoDriveSync';
 
 interface SyncAndExportViewProps {
   uid: string;
-  user: User | null;
-  hasPendingWrites: boolean;
   workspace: UserWorkspace | null;
   accounts: Account[];
   budgets: MonthlyBudget[];
@@ -88,7 +77,6 @@ interface SyncAndExportViewProps {
   expenses: Expense[];
   deposits: Deposit[];
   autoSync: AutoDriveSyncController;
-  onVerifiedRefresh: () => void;
 }
 
 type ConfirmModalState =
@@ -155,8 +143,6 @@ function saveCustomDriveEmail(uid: string, email: string): void {
 
 export function SyncAndExportView({
   uid,
-  user,
-  hasPendingWrites,
   workspace,
   accounts,
   budgets,
@@ -164,7 +150,6 @@ export function SyncAndExportView({
   expenses,
   deposits,
   autoSync,
-  onVerifiedRefresh,
 }: SyncAndExportViewProps) {
   const isOnline = useOnlineStatus();
   const [driveConnected, setDriveConnected] = useState(() => Boolean(getDriveAccessToken()));
@@ -183,27 +168,21 @@ export function SyncAndExportView({
   const [savedCustomEmail, setSavedCustomEmail] = useState(() => loadCustomDriveEmail(uid));
   const [editingCustomEmail, setEditingCustomEmail] = useState(false);
   const [customEmailError, setCustomEmailError] = useState<string | null>(null);
-  const [oauthIssue, setOauthIssue] = useState<'access_denied' | 'origin_mismatch' | 'scope_missing' | null>(null);
+  const [oauthIssue, setOauthIssue] = useState<
+    'access_denied' | 'origin_mismatch' | 'scope_missing' | null
+  >(null);
   const [copiedKey, setCopiedKey] = useState<'email' | 'origin' | null>(null);
   const [domainAuthStatus, setDomainAuthStatus] = useState<DomainAuthorizationStatus | null>(null);
   const [checkingDomainAuth, setCheckingDomainAuth] = useState(false);
   const [bridgeConfig, setBridgeConfig] = useState<AppsScriptBridgeConfig | null>(() =>
     loadAppsScriptBridgeConfig(uid),
   );
-  const [dropboxConnected, setDropboxConnected] = useState(() => isDropboxConfiguredAndLinked(uid));
-  const [dropboxEmail, setDropboxEmail] = useState<string>(
-    () => loadDropboxConfig(uid)?.connectedEmail || '',
-  );
   const [driveSyncMethod, setDriveSyncMethod] = useState<
-    'firebase_cloud' | 'apps_script' | 'native' | 'picker' | 'dropbox' | 'oauth'
-  >(() => {
-    if (user) return 'firebase_cloud';
-    const hasBridge = isAppsScriptBridgeConfigured(loadAppsScriptBridgeConfig(uid));
-    if (hasBridge) return 'apps_script';
-    if (isDropboxConfiguredAndLinked(uid)) return 'dropbox';
-    if (isNativeAndroidDriveAuthAvailable()) return 'native';
-    return 'firebase_cloud';
-  });
+    'apps_script' | 'picker' | 'oauth'
+  >('apps_script');
+  const [showMoreMethods, setShowMoreMethods] = useState(
+    () => Boolean(getDriveAccessToken()),
+  );
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const oauthConfig = getDriveOAuthConfig();
 
@@ -228,8 +207,6 @@ export function SyncAndExportView({
     setCustomEmailError(null);
     setEditingCustomEmail(false);
     setBridgeConfig(loadAppsScriptBridgeConfig(uid));
-    setDropboxConnected(isDropboxConfiguredAndLinked(uid));
-    setDropboxEmail(loadDropboxConfig(uid)?.connectedEmail || '');
   }, [uid]);
 
   const isBridgeActive = isAppsScriptBridgeConfigured(bridgeConfig);
@@ -924,7 +901,7 @@ export function SyncAndExportView({
               <div>
                 <h2 className="text-base font-bold text-slate-900">Cloud Synchronization</h2>
                 <p className="text-xs text-slate-500">
-                  Firebase Email/Password দিয়ে রিয়েল-টাইম সিঙ্ক অথবা Google Drive / Dropbox-এ <span className="font-mono">.json</span> ব্যাকআপ ও রিস্টোর করুন
+                  Google Drive-এ স্বয়ংক্রিয় বা ম্যানুয়াল <span className="font-mono">.json</span> ব্যাকআপ ও রিস্টোর করুন
                 </p>
               </div>
             </div>
@@ -992,110 +969,74 @@ export function SyncAndExportView({
               </div>
             )}
 
-            {/* Sync Method Switcher */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
-              <button
-                type="button"
-                onClick={() => {
-                  setDriveSyncMethod('firebase_cloud');
-                  setErrorMsg(null);
-                }}
-                className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                  driveSyncMethod === 'firebase_cloud'
-                    ? 'bg-white text-[#0F766E] shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Firebase ক্লাউড
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDriveSyncMethod('apps_script');
-                  setErrorMsg(null);
-                }}
-                className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                  driveSyncMethod === 'apps_script'
-                    ? 'bg-white text-[#0F766E] shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Apps Script
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDriveSyncMethod('dropbox');
-                  setErrorMsg(null);
-                }}
-                className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                  driveSyncMethod === 'dropbox'
-                    ? 'bg-white text-[#0061FF] shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Dropbox
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDriveSyncMethod('native');
-                  setErrorMsg(null);
-                }}
-                className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                  driveSyncMethod === 'native'
-                    ? 'bg-white text-[#0F766E] shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Android Native
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDriveSyncMethod('picker');
-                  setErrorMsg(null);
-                }}
-                className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                  driveSyncMethod === 'picker'
-                    ? 'bg-white text-[#0F766E] shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Google Picker
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDriveSyncMethod('oauth');
-                  setErrorMsg(null);
-                }}
-                className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                  driveSyncMethod === 'oauth'
-                    ? 'bg-white text-[#0F766E] shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                OAuth 2.0
-              </button>
+            {/* Primary Easy Sync Method Switcher */}
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDriveSyncMethod('apps_script');
+                    setErrorMsg(null);
+                  }}
+                  className={`px-3 py-2.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                    driveSyncMethod === 'apps_script'
+                      ? 'bg-white text-[#0F766E] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Google Drive (সহজ Apps Script)
+                </button>
+              </div>
+
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setShowMoreMethods((v) => !v)}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-[#0F766E] cursor-pointer"
+                >
+                  {showMoreMethods
+                    ? 'অন্যান্য সিঙ্ক অপশন লুকান'
+                    : 'আরও সিঙ্ক অপশন (Google Picker / OAuth 2.0)'}
+                </button>
+              </div>
+
+              {(showMoreMethods ||
+                driveSyncMethod === 'picker' ||
+                driveSyncMethod === 'oauth') && (
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-50 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDriveSyncMethod('picker');
+                      setErrorMsg(null);
+                    }}
+                    className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                      driveSyncMethod === 'picker'
+                        ? 'bg-white text-[#0F766E] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Google Picker
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDriveSyncMethod('oauth');
+                      setErrorMsg(null);
+                    }}
+                    className={`px-2 py-2 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                      driveSyncMethod === 'oauth'
+                        ? 'bg-white text-[#0F766E] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    OAuth 2.0
+                  </button>
+                </div>
+              )}
             </div>
 
-            {driveSyncMethod === 'firebase_cloud' ? (
-              <FirebaseCloudSyncPanel
-                uid={uid}
-                user={user}
-                isOnline={isOnline}
-                hasPendingWrites={hasPendingWrites}
-                accounts={accounts}
-                budgets={budgets}
-                budgetItems={budgetItems}
-                expenses={expenses}
-                deposits={deposits}
-                onStatus={setStatusMsg}
-                onError={setErrorMsg}
-                onVerifiedRefresh={onVerifiedRefresh}
-              />
-            ) : driveSyncMethod === 'apps_script' ? (
+            {driveSyncMethod === 'apps_script' ? (
               <AppsScriptBridgePanel
                 uid={uid}
                 isOnline={isOnline}
@@ -1111,35 +1052,6 @@ export function SyncAndExportView({
                 onBridgeChanged={(cfg) => {
                   setBridgeConfig(cfg);
                   if (cfg) {
-                    autoSync.notifyDriveConnected();
-                  }
-                }}
-                onManualSyncSuccess={(file) => autoSync.markManualSyncSuccess(file)}
-                onRequestRestore={(sourceLabel, backup) =>
-                  setConfirmModal({
-                    type: 'restore_backup',
-                    sourceLabel,
-                    backup,
-                  })
-                }
-              />
-            ) : driveSyncMethod === 'native' ? (
-              <NativeAndroidDrivePanel
-                uid={uid}
-                isOnline={isOnline}
-                workspace={workspace}
-                accounts={accounts}
-                budgets={budgets}
-                budgetItems={budgetItems}
-                expenses={expenses}
-                deposits={deposits}
-                defaultEmail={savedCustomEmail || auth.currentUser?.email || ''}
-                onStatus={setStatusMsg}
-                onError={setErrorMsg}
-                onConnectedChange={(isConn, userProfile) => {
-                  setDriveConnected(isConn);
-                  setDriveUser(userProfile);
-                  if (isConn) {
                     autoSync.notifyDriveConnected();
                   }
                 }}
@@ -1168,34 +1080,6 @@ export function SyncAndExportView({
                 onConnectedChange={(isConn, userProfile) => {
                   setDriveConnected(isConn);
                   setDriveUser(userProfile);
-                  if (isConn) {
-                    autoSync.notifyDriveConnected();
-                  }
-                }}
-                onManualSyncSuccess={(file) => autoSync.markManualSyncSuccess(file)}
-                onRequestRestore={(sourceLabel, backup) =>
-                  setConfirmModal({
-                    type: 'restore_backup',
-                    sourceLabel,
-                    backup,
-                  })
-                }
-              />
-            ) : driveSyncMethod === 'dropbox' ? (
-              <DropboxSyncPanel
-                uid={uid}
-                isOnline={isOnline}
-                workspace={workspace}
-                accounts={accounts}
-                budgets={budgets}
-                budgetItems={budgetItems}
-                expenses={expenses}
-                deposits={deposits}
-                onStatus={setStatusMsg}
-                onError={setErrorMsg}
-                onConnectionChanged={(isConn, email) => {
-                  setDropboxConnected(isConn);
-                  setDropboxEmail(email || '');
                   if (isConn) {
                     autoSync.notifyDriveConnected();
                   }
@@ -1618,21 +1502,13 @@ export function SyncAndExportView({
                     অটো সিঙ্ক চলছে...
                   </p>
                 ) : !isBridgeActive &&
-                  !dropboxConnected &&
                   (autoSync.pendingNeedReconnect ||
                     (!driveConnected && autoSync.settings.lastStatus === 'auth_required')) ? (
                   <div className="space-y-1.5">
                     <p className="text-amber-700 font-medium">
-                      রাত ১১টার পরের অটো সিঙ্ক অপেক্ষমাণ — Dropbox, Apps Script ব্রিজ অথবা Google Drive OAuth সংযুক্ত করলেই স্বয়ংক্রিয় সিঙ্ক সম্পন্ন হবে।
+                      রাত ১১টার পরের অটো সিঙ্ক অপেক্ষমাণ — Apps Script ব্রিজ অথবা Google Drive OAuth সংযুক্ত করলেই স্বয়ংক্রিয় সিঙ্ক সম্পন্ন হবে।
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setDriveSyncMethod('dropbox')}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-[#0061FF] hover:bg-[#0052D6] rounded-lg cursor-pointer"
-                      >
-                        Dropbox সংযুক্ত করুন
-                      </button>
                       <button
                         type="button"
                         onClick={() => setDriveSyncMethod('apps_script')}
@@ -1666,15 +1542,11 @@ export function SyncAndExportView({
                         ? 'চালু আছে · পরবর্তী অটো সিঙ্ক আগামীকাল রাত ১১:০০-টায়'
                         : 'চালু আছে · পরবর্তী অটো সিঙ্ক আজ রাত ১১:০০-টায়'}
                     </p>
-                    {isBridgeActive ? (
+                    {isBridgeActive && (
                       <p className="text-[#0F766E] font-medium">
                         মাধ্যম: Google Apps Script ব্রিজ (স্থায়ী সংযোগ, OAuth পপ-আপ প্রয়োজন নেই)
                       </p>
-                    ) : dropboxConnected ? (
-                      <p className="text-[#0061FF] font-medium">
-                        মাধ্যম: Dropbox (PKCE + অটো টোকেন নবায়ন{dropboxEmail ? ` · ${dropboxEmail}` : ''})
-                      </p>
-                    ) : null}
+                    )}
                     {autoSync.settings.lastSyncedAt && (
                       <p className="text-slate-500">
                         সর্বশেষ অটো সিঙ্ক: {formatIsoDateBn(autoSync.settings.lastSyncedAt)}
@@ -1683,15 +1555,15 @@ export function SyncAndExportView({
                           : ''}
                       </p>
                     )}
-                    {targetSyncEmail && !dropboxConnected && (
+                    {targetSyncEmail && (
                       <p className="text-slate-500">
                         টার্গেট Drive Gmail:{' '}
                         <span className="font-mono font-medium text-slate-700">{targetSyncEmail}</span>
                       </p>
                     )}
-                    {!driveConnected && !isBridgeActive && !dropboxConnected && (
+                    {!driveConnected && !isBridgeActive && (
                       <p className="text-slate-500">
-                        অটো সিঙ্ক স্বয়ংক্রিয়ভাবে চলতে Dropbox, Apps Script ব্রিজ অথবা Google Drive OAuth সংযুক্ত রাখুন।
+                        অটো সিঙ্ক স্বয়ংক্রিয়ভাবে চলতে Apps Script ব্রিজ অথবা Google Drive OAuth সংযুক্ত রাখুন।
                       </p>
                     )}
                   </div>

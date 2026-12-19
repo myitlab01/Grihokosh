@@ -10,7 +10,6 @@ import type {
 import {
   getDriveAccessToken,
   setDriveAccessToken,
-  trySilentNativeDriveConnect,
 } from '../services/googleDriveAuthService';
 import {
   isAppsScriptBridgeConfigured,
@@ -18,12 +17,6 @@ import {
   uploadBackupViaAppsScript,
 } from '../services/appsScriptBridgeService';
 import { loadPickerSyncTarget } from '../services/googlePickerService';
-import {
-  ensureValidDropboxAccessToken,
-  isDropboxConfiguredAndLinked,
-  loadDropboxConfig,
-  uploadDropboxBackup,
-} from '../services/dropboxSyncService';
 import {
   buildFamilyBudgetBackupPayload,
   uploadDriveBackup,
@@ -246,18 +239,12 @@ export function useAutoDriveSync({
 
     const bridgeConfig = loadAppsScriptBridgeConfig(uid);
     const hasBridge = isAppsScriptBridgeConfigured(bridgeConfig);
-    const hasDropbox = isDropboxConfiguredAndLinked(uid);
-    const dropboxCfg = hasDropbox ? loadDropboxConfig(uid) : null;
-    const useDropbox = hasDropbox && !hasBridge;
 
     let token: string | null = null;
-    if (!hasBridge && !useDropbox) {
+    if (!hasBridge) {
       token = getDriveAccessToken();
-      if (!token) {
-        token = await trySilentNativeDriveConnect(uid);
-      }
     }
-    if (!hasBridge && !useDropbox && !token) {
+    if (!hasBridge && !token) {
       setPendingNeedReconnect(true);
       commitSettings((prev) =>
         prev.lastStatus === 'auth_required'
@@ -294,16 +281,7 @@ export function useAutoDriveSync({
 
       const pickedFolderId = loadPickerSyncTarget(uid)?.folderId;
       let uploaded: DriveBackupFileMeta;
-      if (useDropbox) {
-        const dbxToken = await ensureValidDropboxAccessToken(uid);
-        uploaded = await uploadDropboxBackup(
-          dbxToken,
-          payload,
-          dropboxCfg?.folderPath,
-          'auto',
-          syncDate,
-        );
-      } else if (hasBridge && bridgeConfig) {
+      if (hasBridge && bridgeConfig) {
         uploaded = await uploadBackupViaAppsScript(bridgeConfig, payload, 'auto', syncDate);
       } else {
         uploaded = await uploadDriveBackup(token as string, payload, 'auto', syncDate, pickedFolderId);
@@ -319,13 +297,8 @@ export function useAutoDriveSync({
       }));
       setSyncCompletedCount((c) => c + 1);
     } catch (err) {
-      if (
-        err instanceof Error &&
-        (err.message === 'DRIVE_AUTH_EXPIRED' || err.message === 'DROPBOX_AUTH_EXPIRED')
-      ) {
-        if (err.message === 'DRIVE_AUTH_EXPIRED') {
-          setDriveAccessToken(null);
-        }
+      if (err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED') {
+        setDriveAccessToken(null);
         setPendingNeedReconnect(true);
         commitSettings((prev) => ({
           ...prev,

@@ -52,40 +52,6 @@ export function isLocalGuest(uid: string): boolean {
   return uid === LOCAL_GUEST_UID;
 }
 
-export function getLocalGuestBackupSnapshot(): {
-  hasData: boolean;
-  totalRecords: number;
-  workspace: { familyName: string; currency: CurrencyCode };
-  accounts: Omit<Account, 'ownerId' | 'createdAt' | 'updatedAt'>[];
-  budgets: Omit<MonthlyBudget, 'ownerId' | 'createdAt' | 'updatedAt'>[];
-  budgetItems: Omit<BudgetItem, 'ownerId' | 'createdAt' | 'updatedAt'>[];
-  expenses: Omit<Expense, 'ownerId' | 'createdAt' | 'updatedAt'>[];
-  deposits: Omit<Deposit, 'ownerId' | 'createdAt'>[];
-} {
-  const store = readLocalStore();
-  const accounts = store.accounts.map(({ ownerId: _o, createdAt: _c, updatedAt: _u, ...rest }) => rest);
-  const budgets = store.budgets.map(({ ownerId: _o, createdAt: _c, updatedAt: _u, ...rest }) => rest);
-  const budgetItems = store.budgetItems.map(
-    ({ ownerId: _o, createdAt: _c, updatedAt: _u, ...rest }) => rest,
-  );
-  const expenses = store.expenses.map(({ ownerId: _o, createdAt: _c, updatedAt: _u, ...rest }) => rest);
-  const deposits = store.deposits.map(({ ownerId: _o, createdAt: _c, ...rest }) => rest);
-  const totalRecords = accounts.length + budgets.length + expenses.length + deposits.length;
-  return {
-    hasData: totalRecords > 0,
-    totalRecords,
-    workspace: {
-      familyName: store.workspace?.familyName || 'আমার পরিবার',
-      currency: store.workspace?.currency || 'BDT',
-    },
-    accounts,
-    budgets,
-    budgetItems,
-    expenses,
-    deposits,
-  };
-}
-
 interface LocalGuestStoreData {
   workspace: UserWorkspace | null;
   accounts: Account[];

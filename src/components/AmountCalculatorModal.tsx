@@ -353,14 +353,15 @@ export function AmountCalculatorModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] h-[100dvh] w-full overflow-hidden bg-white flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      className="fixed inset-0 z-[60] w-full overflow-hidden bg-white flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      style={{ height: 'var(--vvh, 100dvh)', top: 'var(--vvo, 0px)' }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="amount-calculator-title"
     >
       {/* Header */}
       <div className="border-b border-slate-200 bg-white shrink-0">
-        <div className="max-w-2xl w-full mx-auto flex items-center justify-between px-3 sm:px-6 py-2 sm:py-3.5">
+        <div className="w-full flex items-center justify-between px-3 sm:px-6 lg:px-8 py-2 sm:py-3">
           <h3 id="amount-calculator-title" className="text-sm sm:text-lg font-bold text-slate-900">
             টাকার পরিমাণ
           </h3>
@@ -376,10 +377,10 @@ export function AmountCalculatorModal({
       </div>
 
       {/* Display */}
-      <div className="flex-[0.55] sm:flex-[0.85] min-h-[68px] sm:min-h-[112px] max-h-[34dvh] bg-slate-50 border-b border-slate-200 flex flex-col justify-end overflow-hidden shrink-0">
-        <div className="max-w-2xl w-full mx-auto px-3 sm:px-6 py-2 sm:py-6 space-y-1 sm:space-y-2">
+      <div className="flex-[0.55] sm:flex-[0.8] min-h-[68px] sm:min-h-[104px] max-h-[32dvh] bg-slate-50 border-b border-slate-200 flex flex-col justify-end overflow-hidden shrink-0">
+        <div className="w-full px-3 sm:px-6 lg:px-8 py-2 sm:py-5 space-y-1 sm:space-y-2">
           <div
-            className="text-right font-mono tabular-nums text-[clamp(1.4rem,5.2vw,3rem)] font-bold text-slate-900 break-all leading-tight max-h-[18dvh] overflow-y-auto"
+            className="text-right font-mono tabular-nums text-[clamp(1.5rem,5.5vw,3.5rem)] font-bold text-slate-900 break-all leading-tight max-h-[18dvh] overflow-y-auto"
             aria-live="polite"
           >
             {formatDisplayExpression(expression)}
@@ -388,7 +389,7 @@ export function AmountCalculatorModal({
             <span className="text-[11px] sm:text-sm text-red-600 font-medium truncate">
               {errorMsg || (!evalResult.ok && evalResult.error ? evalResult.error : '')}
             </span>
-            <span className="text-sm sm:text-xl font-mono tabular-nums font-semibold text-[#0F766E] shrink-0">
+            <span className="text-sm sm:text-2xl font-mono tabular-nums font-semibold text-[#0F766E] shrink-0">
               {evalResult.ok && hasOperatorInExpr
                 ? `= ${formatMoney(evalResult.value, currency)}`
                 : evalResult.ok && (allowZero ? evalResult.value >= 0 : evalResult.value > 0)
@@ -400,9 +401,9 @@ export function AmountCalculatorModal({
       </div>
 
       {/* Keypad & Footer */}
-      <div className="flex-[1.85] min-h-0 bg-white flex flex-col overflow-y-auto">
-        <div className="max-w-2xl w-full mx-auto flex-1 min-h-0 flex flex-col p-2 sm:p-5 gap-2 sm:gap-3">
-          <div className="flex-1 min-h-0 grid grid-cols-4 grid-rows-5 gap-1.5 sm:gap-3">
+      <div className="flex-[1.9] min-h-0 bg-white flex flex-col overflow-y-auto">
+        <div className="w-full flex-1 min-h-0 flex flex-col p-2 sm:p-4 lg:p-5 gap-2 sm:gap-3">
+          <div className="flex-1 min-h-0 grid grid-cols-4 grid-rows-5 gap-1.5 sm:gap-2.5 lg:gap-3">
             <button
               type="button"
               onClick={handleClear}

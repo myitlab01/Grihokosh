@@ -10,12 +10,6 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth as primaryAuth } from '../firebase/config';
-import {
-  authorizeNativeGoogleDrive,
-  isNativeAndroidDriveAuthAvailable,
-  loadNativeDriveEmail,
-  saveNativeDriveEmail,
-} from './nativeGoogleDriveAuth';
 
 export const DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -192,82 +186,12 @@ async function verifyTokenScopesAndExpiry(
   }
 }
 
-export async function trySilentNativeDriveConnect(uid?: string): Promise<string | null> {
-  if (!isNativeAndroidDriveAuthAvailable()) return null;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
-
-  const preferredEmail = loadNativeDriveEmail(uid) || undefined;
-  try {
-    const nativeResult = await authorizeNativeGoogleDrive({
-      email: preferredEmail,
-      interactive: false,
-      scopes: DRIVE_SCOPES,
-    });
-    if (nativeResult.needsResolution || !nativeResult.accessToken) {
-      return null;
-    }
-    const { expiresIn, scopes } = await verifyTokenScopesAndExpiry(nativeResult.accessToken);
-    if (scopes.length > 0 && !DRIVE_SCOPES.every((scope) => scopes.includes(scope))) {
-      return null;
-    }
-    setDriveAccessToken(nativeResult.accessToken, expiresIn, scopes);
-    if (uid && nativeResult.email) {
-      saveNativeDriveEmail(uid, nativeResult.email);
-    }
-    return nativeResult.accessToken;
-  } catch {
-    return null;
-  }
-}
-
-export async function connectGoogleDriveNative(
-  loginHint?: string,
-  uid?: string,
-): Promise<{ accessToken: string; email?: string }> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    throw new Error('ইন্টারনেট সংযোগ পাওয়া যায়নি। অনলাইন হয়ে আবার চেষ্টা করুন।');
-  }
-
-  const normalizedHint = loginHint?.trim().toLowerCase() || undefined;
-  const nativeResult = await authorizeNativeGoogleDrive({
-    email: normalizedHint,
-    interactive: true,
-    scopes: DRIVE_SCOPES,
-  });
-
-  if (!nativeResult.accessToken) {
-    throw new Error('Google Drive অ্যাক্সেস টোকেন পাওয়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
-  }
-
-  const { expiresIn, scopes } = await verifyTokenScopesAndExpiry(nativeResult.accessToken);
-  if (scopes.length > 0 && !DRIVE_SCOPES.every((scope) => scopes.includes(scope))) {
-    throw new Error('DRIVE_SCOPE_MISSING');
-  }
-
-  setDriveAccessToken(nativeResult.accessToken, expiresIn, scopes);
-  if (uid && (nativeResult.email || normalizedHint)) {
-    saveNativeDriveEmail(uid, nativeResult.email || normalizedHint || '');
-  }
-  return { accessToken: nativeResult.accessToken, email: nativeResult.email };
-}
-
 export async function connectGoogleDrive(
   loginHint?: string,
   options?: { forceConsent?: boolean; selectAccount?: boolean },
 ): Promise<string> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('ইন্টারনেট সংযোগ পাওয়া যায়নি। অনলাইন হয়ে আবার চেষ্টা করুন।');
-  }
-
-  // On Capacitor Android APK, use Google Play Services native AuthorizationClient directly
-  // (bypasses WebView popups and Firebase Authorized Domains / localhost completely).
-  if (isNativeAndroidDriveAuthAvailable()) {
-    const uid = primaryAuth.currentUser?.uid;
-    const nativeAuth = await connectGoogleDriveNative(
-      options?.selectAccount ? undefined : loginHint,
-      uid,
-    );
-    return nativeAuth.accessToken;
   }
 
   const provider = new GoogleAuthProvider();
