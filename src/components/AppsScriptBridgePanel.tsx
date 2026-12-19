@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   CloudDownload,
   CloudUpload,
   Code2,
@@ -46,6 +47,7 @@ import {
   type FamilyBudgetBackupPayload,
 } from '../services/driveSyncService';
 import { toBnDigits } from '../utils/formatters';
+import { readClipboardText } from '../utils/clipboard';
 
 interface AppsScriptBridgePanelProps {
   uid: string;
@@ -122,12 +124,15 @@ export function AppsScriptBridgePanel({
   const [showGuide, setShowGuide] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
+  const [pastedUrl, setPastedUrl] = useState(false);
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [backupFiles, setBackupFiles] = useState<DriveBackupFileMeta[]>([]);
   const [filesLoaded, setFilesLoaded] = useState(false);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const loaded = loadAppsScriptBridgeConfig(uid);
@@ -179,6 +184,51 @@ export function AppsScriptBridgePanel({
     } catch {
       onError('কপি করা যায়নি। অনুগ্রহ করে ম্যানুয়ালি সিলেক্ট করে কপি করুন।');
     }
+  };
+
+  const handlePasteUrl = async () => {
+    onError(null);
+    onStatus(null);
+    setPasteNote(null);
+
+    const result = await readClipboardText();
+    if (result.ok) {
+      setWebAppUrl(result.text);
+      setPastedUrl(true);
+      setPasteNote('URL সফলভাবে পেস্ট হয়েছে। এখন "সংযুক্ত ও চালু করুন" চাপুন।');
+      setTimeout(() => setPastedUrl(false), 2500);
+      return;
+    }
+
+    if (result.reason === 'empty') {
+      setPasteNote('ক্লিপবোর্ড খালি আছে। আগে Apps Script থেকে Web App URL কপি করুন।');
+      return;
+    }
+
+    // Desktop fallback: try legacy execCommand('paste') when permitted
+    const isDesktop = typeof window !== 'undefined' && window.innerWidth > 1024;
+    const input = urlInputRef.current;
+    if (isDesktop && input) {
+      input.focus();
+      input.select();
+      try {
+        const before = input.value;
+        const ok = document.execCommand('paste');
+        if (ok && input.value && input.value !== before) {
+          setWebAppUrl(input.value.trim());
+          setPastedUrl(true);
+          setPasteNote('URL সফলভাবে পেস্ট হয়েছে। এখন "সংযুক্ত ও চালু করুন" চাপুন।');
+          setTimeout(() => setPastedUrl(false), 2500);
+          return;
+        }
+      } catch {
+        // Ignore blocked execCommand
+      }
+    }
+
+    setPasteNote(
+      'এই ব্রাউজার/প্রিভিউ ফ্রেম অটো-পেস্ট অনুমতি বন্ধ রেখেছে। উপরের ইনপুট বক্সে ট্যাপ করে চেপে ধরে Paste করুন (অথবা Ctrl+V)।',
+    );
   };
 
   const handleSaveAndTest = async () => {
@@ -552,15 +602,60 @@ export function AppsScriptBridgePanel({
         >
           ধাপ ৩: পাওয়া Web App URL এখানে পেস্ট করুন
         </label>
-        <input
-          id="bridge-webapp-url"
-          type="url"
-          value={webAppUrl}
-          onChange={(e) => setWebAppUrl(e.target.value)}
-          placeholder="https://script.google.com/macros/s/.../exec"
-          autoComplete="off"
-          className="w-full px-3 py-2.5 text-xs sm:text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
-        />
+        <div className="flex items-stretch gap-2">
+          <input
+            ref={urlInputRef}
+            id="bridge-webapp-url"
+            type="url"
+            inputMode="url"
+            enterKeyHint="done"
+            spellCheck={false}
+            value={webAppUrl}
+            onFocus={(e) => {
+              const target = e.currentTarget;
+              window.setTimeout(() => {
+                target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+              }, 180);
+            }}
+            onChange={(e) => {
+              setWebAppUrl(e.target.value);
+              if (pasteNote) setPasteNote(null);
+            }}
+            onPaste={(e) => {
+              const pasted = e.clipboardData?.getData('text')?.trim();
+              if (pasted) {
+                e.preventDefault();
+                setWebAppUrl(pasted);
+                setPastedUrl(true);
+                setPasteNote('URL সফলভাবে পেস্ট হয়েছে। এখন "সংযুক্ত ও চালু করুন" চাপুন।');
+                setTimeout(() => setPastedUrl(false), 2500);
+              }
+            }}
+            placeholder="https://script.google.com/macros/s/.../exec"
+            autoComplete="off"
+            className="flex-1 min-w-0 scroll-my-28 px-3 py-2.5 text-xs sm:text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
+          />
+          <button
+            type="button"
+            onClick={() => void handlePasteUrl()}
+            title="ক্লিপবোর্ড থেকে Web App URL পেস্ট করুন"
+            className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-[#0F766E] bg-[#CCFBF1]/70 hover:bg-[#CCFBF1] border border-[#0F766E]/25 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {pastedUrl ? <Check className="w-4 h-4" /> : <ClipboardPaste className="w-4 h-4" />}
+            <span>{pastedUrl ? 'পেস্ট হয়েছে' : 'পেস্ট'}</span>
+          </button>
+        </div>
+        {pasteNote && (
+          <p
+            className={`text-[11px] leading-relaxed px-2.5 py-1.5 rounded-lg border ${
+              pastedUrl
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}
+          >
+            {pasteNote}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           <button
             type="button"

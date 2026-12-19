@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CloudDownload,
@@ -22,12 +22,14 @@ import type {
   UserWorkspace,
 } from '../types/budget';
 import {
+  cancelPendingApkOAuth,
   connectGoogleDrive,
   disconnectGoogleDrive,
   getDriveAccessToken,
   hasDrivePickerScope,
-  isEmbeddedWebViewOrApk,
+  isCapacitorNativeApp,
   setDriveAccessToken,
+  subscribeDriveTokenChanges,
 } from '../services/googleDriveAuthService';
 import {
   loadPickerSyncTarget,
@@ -36,6 +38,7 @@ import {
   savePickerSyncTarget,
   type PickerSyncTarget,
 } from '../services/googlePickerService';
+import { DriveBrowserModal } from './DriveBrowserModal';
 import {
   buildFamilyBudgetBackupPayload,
   downloadDriveBackup,
@@ -101,9 +104,8 @@ export function GooglePickerSyncPanel({
   onConnectedChange,
   onManualSyncSuccess,
   onRequestRestore,
-  onSwitchToAppsScript,
 }: GooglePickerSyncPanelProps) {
-  const isWebViewOrApk = isEmbeddedWebViewOrApk();
+  const isNativeApk = isCapacitorNativeApp();
   const [connected, setConnected] = useState(() => Boolean(getDriveAccessToken()));
   const [profile, setProfile] = useState<DriveUserProfile | null>(null);
   const [target, setTarget] = useState<PickerSyncTarget | null>(() => loadPickerSyncTarget(uid));
@@ -111,24 +113,48 @@ export function GooglePickerSyncPanel({
     null | 'connect' | 'pick_file' | 'pick_folder' | 'pick_restore' | 'sync_file' | 'sync_folder' | 'create_file' | 'restore_linked'
   >(null);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [browserModal, setBrowserModal] = useState<{
+    mode: 'file' | 'folder';
+    purpose: 'link_file' | 'link_folder' | 'restore_any';
+    token: string;
+  } | null>(null);
+
+  const onConnectedChangeRef = useRef(onConnectedChange);
+  onConnectedChangeRef.current = onConnectedChange;
 
   useEffect(() => {
     setTarget(loadPickerSyncTarget(uid));
   }, [uid]);
 
   useEffect(() => {
-    const token = getDriveAccessToken();
-    if (!token) return;
     let active = true;
-    void getDriveUserProfile(token).then((user) => {
-      if (!active) return;
-      if (user) {
-        setProfile(user);
-        setConnected(true);
+    const syncProfile = (token: string | null) => {
+      if (!token) {
+        setConnected(false);
+        setProfile(null);
+        return;
       }
+      setConnected(true);
+      void getDriveUserProfile(token).then((user) => {
+        if (!active) return;
+        if (user) {
+          setProfile(user);
+          onConnectedChangeRef.current(true, user);
+        }
+      });
+    };
+
+    const existing = getDriveAccessToken();
+    if (existing) {
+      syncProfile(existing);
+    }
+
+    const unsubscribe = subscribeDriveTokenChanges((nextToken) => {
+      syncProfile(nextToken);
     });
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -183,7 +209,17 @@ export function GooglePickerSyncPanel({
     setBusyAction('pick_file');
     try {
       const token = await ensurePickerToken();
-      const picked = await openGoogleDriveBackupPicker(token);
+      if (isNativeApk) {
+        setBrowserModal({ mode: 'file', purpose: 'link_file', token });
+        return;
+      }
+      let picked;
+      try {
+        picked = await openGoogleDriveBackupPicker(token);
+      } catch {
+        setBrowserModal({ mode: 'file', purpose: 'link_file', token });
+        return;
+      }
       if (!picked) return;
 
       const next: PickerSyncTarget = {
@@ -207,7 +243,17 @@ export function GooglePickerSyncPanel({
     setBusyAction('pick_folder');
     try {
       const token = await ensurePickerToken();
-      const picked = await openGoogleDriveFolderPicker(token);
+      if (isNativeApk) {
+        setBrowserModal({ mode: 'folder', purpose: 'link_folder', token });
+        return;
+      }
+      let picked;
+      try {
+        picked = await openGoogleDriveFolderPicker(token);
+      } catch {
+        setBrowserModal({ mode: 'folder', purpose: 'link_folder', token });
+        return;
+      }
       if (!picked) return;
 
       const next: PickerSyncTarget = {
@@ -395,12 +441,62 @@ export function GooglePickerSyncPanel({
     setBusyAction('pick_restore');
     try {
       const token = await ensurePickerToken();
-      const picked = await openGoogleDriveBackupPicker(token);
+      if (isNativeApk) {
+        setBrowserModal({ mode: 'file', purpose: 'restore_any', token });
+        return;
+      }
+      let picked;
+      try {
+        picked = await openGoogleDriveBackupPicker(token);
+      } catch {
+        setBrowserModal({ mode: 'file', purpose: 'restore_any', token });
+        return;
+      }
       if (!picked) return;
       const backup = await downloadDriveBackup(token, picked.id);
       onRequestRestore(`Google Picker (${picked.name})`, backup);
     } catch (err) {
       onError(formatPickerError(err, 'Google Picker থেকে ব্যাকআপ আনা যায়নি।'));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleBrowserModalSelect = async (picked: { id: string; name: string }) => {
+    const active = browserModal;
+    setBrowserModal(null);
+    if (!active) return;
+
+    if (active.purpose === 'link_file') {
+      const next: PickerSyncTarget = {
+        ...target,
+        fileId: picked.id,
+        fileName: picked.name,
+        linkedAt: new Date().toISOString(),
+      };
+      persistTarget(next);
+      onStatus(`সিঙ্ক ফাইল লিংক হয়েছে: ${picked.name}`);
+      return;
+    }
+
+    if (active.purpose === 'link_folder') {
+      const next: PickerSyncTarget = {
+        ...target,
+        folderId: picked.id,
+        folderName: picked.name,
+        linkedAt: new Date().toISOString(),
+      };
+      persistTarget(next);
+      onStatus(`সিঙ্ক ফোল্ডার লিংক হয়েছে: ${picked.name} — এখন ম্যানুয়াল ও অটো ব্যাকআপ এই ফোল্ডারে সেভ হবে।`);
+      return;
+    }
+
+    setBusyAction('pick_restore');
+    try {
+      const backup = await downloadDriveBackup(active.token, picked.id);
+      onRequestRestore(`Google Drive (${picked.name})`, backup);
+    } catch (err) {
+      onError(formatPickerError(err, 'নির্বাচিত ব্যাকআপ ফাইল আনা যায়নি।'));
     } finally {
       setBusyAction(null);
     }
@@ -420,23 +516,12 @@ export function GooglePickerSyncPanel({
         </p>
       </div>
 
-      {isWebViewOrApk && !connected && (
-        <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl space-y-2.5 text-xs text-amber-900">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-            <p className="leading-relaxed">
-              <strong>APK / WebView সীমাবদ্ধতা:</strong> Android WebView-এ Google পপ-আপ লগইনের <span className="font-mono">sessionStorage</span> কাজ না করায় <em>&ldquo;missing initial state&rdquo;</em> ত্রুটি আসে। সরাসরি APK থেকে নির্ভুল সিঙ্ক করতে <strong>সহজ Apps Script</strong> ব্যবহার করুন অথবা Google Picker ব্যবহারের জন্য অ্যাপটি ফোনের <strong>Chrome ব্রাউজারে</strong> খুলুন।
-            </p>
-          </div>
-          {onSwitchToAppsScript && (
-            <button
-              type="button"
-              onClick={onSwitchToAppsScript}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D9488] rounded-lg cursor-pointer"
-            >
-              সহজ Apps Script-এ যান
-            </button>
-          )}
+      {isNativeApk && !connected && (
+        <div className="p-3 bg-[#CCFBF1]/45 border border-[#0F766E]/25 rounded-xl flex items-start gap-2 text-xs text-slate-800">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#0F766E]" />
+          <p className="leading-relaxed">
+            Android APK থেকে সংযোগে ট্যাপ করলে <strong>Chrome ব্রাউজার</strong> খুলবে — অনুমতি দেওয়ার সাথে সাথেই স্বয়ংক্রিয়ভাবে অ্যাপে ফিরে এসে Google Picker ও Drive সিঙ্ক চালু হয়ে যাবে।
+          </p>
         </div>
       )}
 
@@ -445,12 +530,13 @@ export function GooglePickerSyncPanel({
           <p className="text-xs text-slate-600">
             আপনার অনুমতি সাপেক্ষে Google Drive ও Google Picker অ্যাক্সেস করে ফাইল বা ফোল্ডার সিঙ্ক করা হবে।
           </p>
-          <button
-            type="button"
-            disabled={isBusy || !isOnline}
-            onClick={() => void handleConnect()}
-            className="inline-flex items-center justify-center gap-2.5 px-5 py-2.5 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-xl transition-colors cursor-pointer shadow-xs"
-          >
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              disabled={isBusy || !isOnline}
+              onClick={() => void handleConnect()}
+              className="inline-flex items-center justify-center gap-2.5 px-5 py-2.5 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-xl transition-colors cursor-pointer shadow-xs"
+            >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
               <path
                 fill="#EA4335"
@@ -469,8 +555,24 @@ export function GooglePickerSyncPanel({
                 d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
               />
             </svg>
-            <span>{busyAction === 'connect' ? 'সংযুক্ত হচ্ছে...' : 'Sign in with Google'}</span>
-          </button>
+              <span>
+                {busyAction === 'connect'
+                  ? isNativeApk
+                    ? 'Chrome-এ অনুমতি অপেক্ষমাণ...'
+                    : 'সংযুক্ত হচ্ছে...'
+                  : 'Sign in with Google'}
+              </span>
+            </button>
+            {busyAction === 'connect' && isNativeApk && (
+              <button
+                type="button"
+                onClick={cancelPendingApkOAuth}
+                className="px-3.5 py-2.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+              >
+                বাতিল
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="p-3 bg-white border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -680,6 +782,23 @@ export function GooglePickerSyncPanel({
             </div>
           </div>
         </div>
+      )}
+
+      {browserModal && (
+        <DriveBrowserModal
+          mode={browserModal.mode}
+          accessToken={browserModal.token}
+          onSelect={(doc) => void handleBrowserModalSelect(doc)}
+          onClose={() => setBrowserModal(null)}
+          onAuthExpired={() => {
+            setBrowserModal(null);
+            setDriveAccessToken(null);
+            setConnected(false);
+            setProfile(null);
+            onConnectedChange(false, null);
+            onError('Google Drive সেশন মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে আবার সংযুক্ত করুন।');
+          }}
+        />
       )}
     </div>
   );

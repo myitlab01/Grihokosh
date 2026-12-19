@@ -429,3 +429,67 @@ export async function deleteDriveBackupFile(
     await throwDriveHttpError(res, 'Google Drive ফাইল মুছা যায়নি');
   }
 }
+
+export interface DrivePickerEntry {
+  id: string;
+  name: string;
+  mimeType: string;
+  modifiedTime?: string;
+  isFolder: boolean;
+}
+
+export async function listDriveItemsForPicker(
+  accessToken: string,
+  options: {
+    mode: 'file' | 'folder';
+    parentId?: string;
+    search?: string;
+  },
+): Promise<DrivePickerEntry[]> {
+  const safeParentId =
+    options.parentId && /^[A-Za-z0-9_-]{3,200}$/.test(options.parentId.trim())
+      ? options.parentId.trim()
+      : 'root';
+
+  const clauses: string[] = ['trashed = false'];
+  const trimmedSearch = options.search?.trim();
+
+  if (trimmedSearch) {
+    const escaped = trimmedSearch.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    clauses.push(`name contains '${escaped}'`);
+    if (options.mode === 'folder') {
+      clauses.push("mimeType = 'application/vnd.google-apps.folder'");
+    }
+  } else {
+    clauses.push(`'${safeParentId}' in parents`);
+    if (options.mode === 'folder') {
+      clauses.push("mimeType = 'application/vnd.google-apps.folder'");
+    }
+  }
+
+  const q = encodeURIComponent(clauses.join(' and '));
+  const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,mimeType,modifiedTime)&orderBy=folder,modifiedTime%20desc&pageSize=60`;
+
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (!res.ok) {
+    await throwDriveHttpError(res, 'Google Drive ফাইল তালিকা আনা যায়নি');
+  }
+
+  const data = (await res.json()) as {
+    files?: { id: string; name: string; mimeType: string; modifiedTime?: string }[];
+  };
+  const files = data.files || [];
+  return files.map((f) => ({
+    id: f.id,
+    name: f.name,
+    mimeType: f.mimeType,
+    modifiedTime: f.modifiedTime,
+    isFolder: f.mimeType === 'application/vnd.google-apps.folder',
+  }));
+}
+

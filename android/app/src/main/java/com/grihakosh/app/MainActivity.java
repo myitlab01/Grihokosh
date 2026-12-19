@@ -1,5 +1,8 @@
 package com.grihakosh.app;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -9,6 +12,7 @@ import android.util.Base64;
 import android.view.View;
 import android.view.Window;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -23,21 +27,24 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends BridgeActivity {
 
-    private boolean downloadListenerAttached = false;
+    private boolean bridgesAttached = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureSystemBarsAndInsets();
+        attachWebViewBridges();
     }
 
     @Override
     public void onStart() {
         super.onStart();
-        attachWebViewDownloadHandler();
+        attachWebViewBridges();
     }
 
     private void configureSystemBarsAndInsets() {
@@ -70,21 +77,24 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void attachWebViewDownloadHandler() {
-        if (downloadListenerAttached || bridge == null) {
+    private void attachWebViewBridges() {
+        if (bridgesAttached || bridge == null) {
             return;
         }
         WebView webView = bridge.getWebView();
         if (webView == null) {
             return;
         }
-        downloadListenerAttached = true;
+        bridgesAttached = true;
         WebSettings settings = webView.getSettings();
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(webView, true);
+        AndroidClipboardBridge clipboardBridge = new AndroidClipboardBridge();
+        webView.addJavascriptInterface(clipboardBridge, "AndroidClipboard");
+        webView.addJavascriptInterface(new AndroidSystemBridge(), "AndroidBridge");
         webView.setBackgroundColor(Color.WHITE);
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
             if (url != null && url.startsWith("data:")) {
@@ -144,6 +154,63 @@ public class MainActivity extends BridgeActivity {
             startActivity(Intent.createChooser(shareIntent, safeName));
         } catch (Exception ignored) {
             // Fallback silently if device cannot open share chooser
+        }
+    }
+
+    private String readSystemClipboardText() {
+        final String[] result = new String[] { "" };
+        final CountDownLatch latch = new CountDownLatch(1);
+        runOnUiThread(() -> {
+            try {
+                ClipboardManager clipboard =
+                    (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard != null && clipboard.hasPrimaryClip()) {
+                    ClipData clip = clipboard.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() > 0) {
+                        CharSequence text = clip.getItemAt(0).coerceToText(MainActivity.this);
+                        result[0] = text != null ? text.toString() : "";
+                    }
+                }
+            } catch (Exception ignored) {
+                // Return empty string if clipboard cannot be read
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(1500, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return result[0];
+    }
+
+    private class AndroidClipboardBridge {
+        @JavascriptInterface
+        public String readText() {
+            return readSystemClipboardText();
+        }
+    }
+
+    private class AndroidSystemBridge {
+        @JavascriptInterface
+        public String readClipboard() {
+            return readSystemClipboardText();
+        }
+
+        @JavascriptInterface
+        public boolean openExternalUrl(String url) {
+            if (url == null || !url.startsWith("https://")) {
+                return false;
+            }
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
         }
     }
 }

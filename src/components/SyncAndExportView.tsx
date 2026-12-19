@@ -38,7 +38,9 @@ import {
   getDriveAccessToken,
   getDriveOAuthConfig,
   hasDrivePickerScope,
+  isCapacitorNativeApp,
   setDriveAccessToken,
+  subscribeDriveTokenChanges,
   type DomainAuthorizationStatus,
 } from '../services/googleDriveAuthService';
 import { openGoogleDriveBackupPicker } from '../services/googlePickerService';
@@ -60,6 +62,7 @@ import { toBnDigits } from '../utils/formatters';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AppsScriptBridgePanel } from './AppsScriptBridgePanel';
 import { GooglePickerSyncPanel } from './GooglePickerSyncPanel';
+import { DriveBrowserModal } from './DriveBrowserModal';
 import {
   isAppsScriptBridgeConfigured,
   loadAppsScriptBridgeConfig,
@@ -188,6 +191,7 @@ export function SyncAndExportView({
   const [showMoreMethods, setShowMoreMethods] = useState(
     () => Boolean(getDriveAccessToken()),
   );
+  const [apkPickerToken, setApkPickerToken] = useState<string | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const oauthConfig = getDriveOAuthConfig();
 
@@ -271,6 +275,16 @@ export function SyncAndExportView({
     if (getDriveAccessToken()) {
       void refreshDriveStatus();
     }
+    return subscribeDriveTokenChanges((nextToken) => {
+      if (nextToken) {
+        setDriveConnected(true);
+        void refreshDriveStatus();
+        autoSync.notifyDriveConnected();
+      } else {
+        setDriveConnected(false);
+        setDriveUser(null);
+      }
+    });
   }, [refreshDriveStatus, autoSync.syncCompletedCount]);
 
   const handleConnectDrive = async (
@@ -601,7 +615,18 @@ export function SyncAndExportView({
         autoSync.notifyDriveConnected();
       }
 
-      const pickedFile = await openGoogleDriveBackupPicker(token);
+      if (isCapacitorNativeApp()) {
+        setApkPickerToken(token);
+        return;
+      }
+
+      let pickedFile;
+      try {
+        pickedFile = await openGoogleDriveBackupPicker(token);
+      } catch {
+        setApkPickerToken(token);
+        return;
+      }
       if (!pickedFile) {
         return;
       }
@@ -864,6 +889,42 @@ export function SyncAndExportView({
 
   return (
     <div className="space-y-6">
+      {apkPickerToken && (
+        <DriveBrowserModal
+          mode="file"
+          accessToken={apkPickerToken}
+          onClose={() => setApkPickerToken(null)}
+          onAuthExpired={() => {
+            setApkPickerToken(null);
+            setDriveAccessToken(null);
+            setDriveUser(null);
+            setDriveConnected(false);
+            setErrorMsg('Google Drive সেশন মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে আবার সংযুক্ত করুন।');
+          }}
+          onSelect={(pickedFile) => {
+            const token = apkPickerToken;
+            setApkPickerToken(null);
+            setSyncingDrive(true);
+            void downloadDriveBackup(token, pickedFile.id)
+              .then((backup) => {
+                setConfirmModal({
+                  type: 'restore_backup',
+                  sourceLabel: `Google Drive (${pickedFile.name})`,
+                  backup,
+                });
+              })
+              .catch((err) => {
+                setErrorMsg(
+                  err instanceof Error ? err.message : 'Google Drive থেকে ব্যাকআপ ফাইল আনা যায়নি।',
+                );
+              })
+              .finally(() => {
+                setSyncingDrive(false);
+              });
+          }}
+        />
+      )}
+
       {statusMsg && (
         <div className="flex items-start gap-2.5 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-800">
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />

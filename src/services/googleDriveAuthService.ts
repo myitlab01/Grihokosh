@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   browserPopupRedirectResolver,
@@ -10,6 +11,7 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth as primaryAuth } from '../firebase/config';
+import { openExternalHttpsUrl } from '../utils/clipboard';
 
 export const DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -17,18 +19,51 @@ export const DRIVE_SCOPES = [
 ] as const;
 
 const DRIVE_AUTH_APP_NAME = 'grihakosh-drive-oauth';
+const APK_OAUTH_HOST_STORAGE_KEY = 'grihakosh_apk_oauth_bridge_origin';
+const APK_OAUTH_PENDING_STATE_KEY = 'grihakosh_apk_oauth_pending_state';
+const APK_OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
+const APK_OAUTH_RETURN_SCHEME = 'com.grihakosh.app://oauth-return';
+const DEFAULT_APK_OAUTH_BRIDGE_ORIGIN =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_PUBLIC_APP_URL) ||
+  'https://ais-pre-k74lsy23msw5cpcbqfcwyx-201419730325.asia-northeast1.run.app';
 
 // In-memory cache only (never store OAuth access tokens in localStorage/sessionStorage)
 let cachedDriveAccessToken: string | null = null;
 let cachedDriveTokenExpiresAt = 0;
 let cachedGrantedScopes: string[] = [];
 
+type DriveTokenListener = (token: string | null) => void;
+const driveTokenListeners = new Set<DriveTokenListener>();
+
+export function subscribeDriveTokenChanges(listener: DriveTokenListener): () => void {
+  driveTokenListeners.add(listener);
+  return () => {
+    driveTokenListeners.delete(listener);
+  };
+}
+
+function notifyDriveTokenListeners(): void {
+  const token = getDriveAccessToken();
+  for (const listener of driveTokenListeners) {
+    try {
+      listener(token);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+export function isCapacitorNativeApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
 export function isEmbeddedWebViewOrApk(): boolean {
   if (typeof window === 'undefined') return false;
-  const win = window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean };
-  };
-  if (win.Capacitor?.isNativePlatform?.() === true) {
+  if (isCapacitorNativeApp()) {
     return true;
   }
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
@@ -46,6 +81,50 @@ export function isMissingInitialStateError(err: unknown): boolean {
     message.includes('sessionstorage is inaccessible') ||
     message.includes('storage-partitioned')
   );
+}
+
+export function getApkOAuthReturnScheme(): string {
+  return APK_OAUTH_RETURN_SCHEME;
+}
+
+export function getApkOAuthBridgeOrigin(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem(APK_OAUTH_HOST_STORAGE_KEY)?.trim();
+      if (saved && /^https:\/\/(?!localhost\b|127\.0\.0\.1\b)[^/\s]+$/i.test(saved)) {
+        return saved.replace(/\/+$/, '');
+      }
+    } catch {
+      // Ignore storage failures
+    }
+  }
+  return DEFAULT_APK_OAUTH_BRIDGE_ORIGIN.replace(/\/+$/, '');
+}
+
+export function setApkOAuthBridgeOrigin(rawOrigin: string): boolean {
+  const trimmed = rawOrigin.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    try {
+      window.localStorage.removeItem(APK_OAUTH_HOST_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1'
+    ) {
+      return false;
+    }
+    window.localStorage.setItem(APK_OAUTH_HOST_STORAGE_KEY, parsed.origin);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Dedicated secondary Firebase Auth instance using default browser persistence (NOT inMemoryPersistence,
@@ -82,6 +161,7 @@ export function setDriveAccessToken(
   cachedDriveAccessToken = token;
   cachedDriveTokenExpiresAt = token ? Date.now() + Math.max(60, expiresInSeconds - 60) * 1000 : 0;
   cachedGrantedScopes = token ? grantedScopes : [];
+  notifyDriveTokenListeners();
 }
 
 export function getDriveAccessToken(): string | null {
@@ -105,6 +185,7 @@ export function clearDriveAccessToken(): void {
   cachedDriveAccessToken = null;
   cachedDriveTokenExpiresAt = 0;
   cachedGrantedScopes = [];
+  notifyDriveTokenListeners();
 }
 
 export function disconnectGoogleDrive(): void {
@@ -211,18 +292,216 @@ async function verifyTokenScopesAndExpiry(
   }
 }
 
-export async function connectGoogleDrive(
+// ---------- Pending APK System-Browser OAuth State Management ----------
+
+interface PendingApkOAuth {
+  state: string;
+  createdAt: number;
+  resolve?: (token: string) => void;
+  reject?: (err: Error) => void;
+  timeoutId?: number;
+}
+
+let pendingApkOAuth: PendingApkOAuth | null = null;
+
+function generateCsrfState(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function persistPendingState(state: string, createdAt: number): void {
+  try {
+    window.sessionStorage.setItem(
+      APK_OAUTH_PENDING_STATE_KEY,
+      JSON.stringify({ state, createdAt }),
+    );
+  } catch {
+    // Ignore storage quota / privacy errors
+  }
+}
+
+function readPersistedPendingState(): { state: string; createdAt: number } | null {
+  try {
+    const raw = window.sessionStorage.getItem(APK_OAUTH_PENDING_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { state?: string; createdAt?: number };
+    if (
+      typeof parsed.state === 'string' &&
+      typeof parsed.createdAt === 'number' &&
+      Date.now() - parsed.createdAt <= APK_OAUTH_STATE_TTL_MS
+    ) {
+      return { state: parsed.state, createdAt: parsed.createdAt };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingState(): void {
+  if (pendingApkOAuth?.timeoutId) {
+    window.clearTimeout(pendingApkOAuth.timeoutId);
+  }
+  pendingApkOAuth = null;
+  try {
+    window.sessionStorage.removeItem(APK_OAUTH_PENDING_STATE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function cancelPendingApkOAuth(): void {
+  const reject = pendingApkOAuth?.reject;
+  clearPendingState();
+  reject?.(new Error('Google Drive সংযোগ বাতিল করা হয়েছে।'));
+}
+
+function startApkBrowserOAuth(
   loginHint?: string,
   options?: { forceConsent?: boolean; selectAccount?: boolean },
 ): Promise<string> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    throw new Error('ইন্টারনেট সংযোগ পাওয়া যায়নি। অনলাইন হয়ে আবার চেষ্টা করুন।');
+  // Cancel any stale pending request
+  if (pendingApkOAuth) {
+    clearPendingState();
   }
 
-  // Firebase Auth's /__/auth/handler popup relies on shared sessionStorage/opener state,
-  // which fails inside Android APK WebViews and in-app browsers with "missing initial state".
-  if (isEmbeddedWebViewOrApk()) {
-    throw new Error('WEBVIEW_STORAGE_PARTITIONED');
+  const state = generateCsrfState();
+  const createdAt = Date.now();
+  const bridgeOrigin = getApkOAuthBridgeOrigin();
+  const params = new URLSearchParams({
+    apk_oauth: '1',
+    state,
+    prompt: options?.forceConsent ? 'consent' : 'select_account',
+  });
+  if (loginHint?.trim()) {
+    params.set('login_hint', loginHint.trim().toLowerCase());
+  }
+
+  const authUrl = `${bridgeOrigin}/?${params.toString()}`;
+  persistPendingState(state, createdAt);
+
+  return new Promise<string>((resolve, reject) => {
+    const timeoutId = window.setTimeout(() => {
+      const active = pendingApkOAuth;
+      if (active?.state === state) {
+        clearPendingState();
+        reject(
+          new Error(
+            'Chrome ব্রাউজার থেকে অনুমতি ফিরে আসতে বেশি সময় লেগেছে। আবার চেষ্টা করুন।',
+          ),
+        );
+      }
+    }, 5 * 60 * 1000);
+
+    pendingApkOAuth = { state, createdAt, resolve, reject, timeoutId };
+
+    const opened = openExternalHttpsUrl(authUrl);
+    if (!opened) {
+      clearPendingState();
+      reject(
+        new Error('ফোনের Chrome ব্রাউজার খোলা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'),
+      );
+    }
+  });
+}
+
+/**
+ * Handles the com.grihakosh.app://oauth-return#... deep link sent back from Chrome.
+ */
+export async function handleApkOAuthReturnUrl(rawUrl: string): Promise<boolean> {
+  if (!rawUrl || !rawUrl.startsWith(APK_OAUTH_RETURN_SCHEME)) {
+    return false;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  const hashRaw = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash;
+  const fragmentParams = new URLSearchParams(hashRaw);
+  const queryParams = parsed.searchParams;
+  const getParam = (name: string) => fragmentParams.get(name) || queryParams.get(name) || '';
+
+  const returnedState = getParam('state');
+  const accessToken = getParam('access_token');
+  const errorCode = getParam('error');
+  const expiresIn = Number(getParam('expires_in')) || 3500;
+  const rawScope = getParam('scope');
+  const scopes = rawScope ? rawScope.split(/\s+/).filter(Boolean) : [];
+
+  const active = pendingApkOAuth;
+  const persisted = readPersistedPendingState();
+  const expectedState = active?.state || persisted?.state || '';
+
+  if (!expectedState || !returnedState || returnedState !== expectedState) {
+    const reject = active?.reject;
+    clearPendingState();
+    reject?.(new Error('নিরাপত্তা যাচাই (state) মেলেনি। অনুগ্রহ করে আবার সংযুক্ত করুন।'));
+    return true;
+  }
+
+  if (errorCode) {
+    const reject = active?.reject;
+    clearPendingState();
+    const mapped =
+      errorCode === 'access_denied'
+        ? new Error('OAUTH_ACCESS_DENIED')
+        : new Error(decodeURIComponent(errorCode));
+    reject?.(mapped);
+    return true;
+  }
+
+  if (!accessToken) {
+    const reject = active?.reject;
+    clearPendingState();
+    reject?.(new Error('Google Drive অ্যাক্সেস টোকেন পাওয়া যায়নি। আবার চেষ্টা করুন।'));
+    return true;
+  }
+
+  const resolve = active?.resolve;
+  const reject = active?.reject;
+  clearPendingState();
+
+  try {
+    const verified = await verifyTokenScopesAndExpiry(accessToken);
+    const effectiveScopes = verified.scopes.length > 0 ? verified.scopes : scopes;
+    const effectiveExpiry = verified.expiresIn || expiresIn;
+
+    if (
+      effectiveScopes.length > 0 &&
+      !DRIVE_SCOPES.every((scope) => effectiveScopes.includes(scope))
+    ) {
+      throw new Error('DRIVE_SCOPE_MISSING');
+    }
+
+    setDriveAccessToken(accessToken, effectiveExpiry, effectiveScopes);
+    resolve?.(accessToken);
+  } catch (err) {
+    reject?.(err instanceof Error ? err : new Error('Google Drive টোকেন যাচাই করা যায়নি।'));
+  }
+
+  return true;
+}
+
+/**
+ * Direct Firebase popup OAuth (used on Web browsers and inside the Chrome ?apk_oauth=1 bridge page).
+ */
+export async function connectGoogleDrivePopupDirect(
+  loginHint?: string,
+  options?: { forceConsent?: boolean; selectAccount?: boolean },
+): Promise<{ accessToken: string; expiresIn: number; scopes: string[] }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('ইন্টারনেট সংযোগ পাওয়া যায়নি। অনলাইন হয়ে আবার চেষ্টা করুন।');
   }
 
   const provider = new GoogleAuthProvider();
@@ -232,7 +511,6 @@ export async function connectGoogleDrive(
 
   const normalizedHint = loginHint?.trim().toLowerCase() || undefined;
   const customParams: Record<string, string> = {
-    // Use a single standard OAuth prompt value to prevent Firebase /__/auth/handler bad-request errors
     prompt: options?.forceConsent ? 'consent' : 'select_account',
   };
   if (normalizedHint) {
@@ -266,8 +544,7 @@ export async function connectGoogleDrive(
       throw new Error('DRIVE_SCOPE_MISSING');
     }
 
-    setDriveAccessToken(accessToken, expiresIn, scopes);
-    return accessToken;
+    return { accessToken, expiresIn, scopes };
   } catch (err) {
     if (err instanceof Error && err.message === 'DRIVE_SCOPE_MISSING') {
       throw err;
@@ -318,4 +595,26 @@ export async function connectGoogleDrive(
       err instanceof Error ? err.message : 'Google Drive সংযোগ সম্পন্ন করা যায়নি।',
     );
   }
+}
+
+export async function connectGoogleDrive(
+  loginHint?: string,
+  options?: { forceConsent?: boolean; selectAccount?: boolean },
+): Promise<string> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('ইন্টারনেট সংযোগ পাওয়া যায়নি। অনলাইন হয়ে আবার চেষ্টা করুন।');
+  }
+
+  // On Capacitor Android APK, run OAuth inside the real system browser (Chrome)
+  // and return the token to memory via com.grihakosh.app://oauth-return deep link.
+  if (isCapacitorNativeApp()) {
+    return startApkBrowserOAuth(loginHint, options);
+  }
+
+  const { accessToken, expiresIn, scopes } = await connectGoogleDrivePopupDirect(
+    loginHint,
+    options,
+  );
+  setDriveAccessToken(accessToken, expiresIn, scopes);
+  return accessToken;
 }

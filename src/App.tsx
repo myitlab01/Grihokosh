@@ -59,8 +59,12 @@ import { AddDepositModal } from './components/AddDepositModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { FullScreenKeyboardManager } from './components/FullScreenKeyboardManager';
+import { ApkOAuthBridgePage } from './components/ApkOAuthBridgePage';
 import { useAutoDriveSync } from './hooks/useAutoDriveSync';
-import { clearDriveAccessToken } from './services/googleDriveAuthService';
+import {
+  clearDriveAccessToken,
+  handleApkOAuthReturnUrl,
+} from './services/googleDriveAuthService';
 
 type NavTab = 'home' | 'budgets' | 'accounts' | 'expenses' | 'sync' | 'about';
 
@@ -273,6 +277,20 @@ function BudgetAppShell() {
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
+    void CapApp.getLaunchUrl()
+      .then((launch) => {
+        if (launch?.url) {
+          void handleApkOAuthReturnUrl(launch.url);
+        }
+      })
+      .catch(() => undefined);
+
+    const urlListenerPromise = CapApp.addListener('appUrlOpen', ({ url }) => {
+      if (url) {
+        void handleApkOAuthReturnUrl(url);
+      }
+    });
+
     const listenerPromise = CapApp.addListener('backButton', ({ canGoBack }) => {
       const cur = layerActionsRef.current;
       if (cur.authModalOpen) {
@@ -303,6 +321,7 @@ function BudgetAppShell() {
       }
     });
     return () => {
+      void urlListenerPromise.then((h) => h.remove());
       void listenerPromise.then((h) => h.remove());
     };
   }, []);
@@ -1106,6 +1125,18 @@ function BudgetAppShell() {
 }
 
 export default function App() {
+  const isApkOAuthBridge =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('apk_oauth') === '1';
+
+  if (isApkOAuthBridge) {
+    return (
+      <ErrorBoundary>
+        <ApkOAuthBridgePage />
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
       <BudgetAppShell />

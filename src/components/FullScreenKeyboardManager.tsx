@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Eye, EyeOff, X } from 'lucide-react';
+import { Check, ClipboardPaste, Eye, EyeOff, X } from 'lucide-react';
+import { readClipboardText } from '../utils/clipboard';
 
 type EditableEl = HTMLInputElement | HTMLTextAreaElement;
 
@@ -121,6 +122,7 @@ export function FullScreenKeyboardManager() {
   const [activeField, setActiveField] = useState<ActiveFieldState | null>(null);
   const [draftValue, setDraftValue] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [pasteFeedback, setPasteFeedback] = useState<null | 'ok' | 'empty' | 'blocked'>(null);
   const editorRef = useRef<EditableEl | null>(null);
   const suppressFocusUntilRef = useRef(0);
 
@@ -236,6 +238,23 @@ export function FullScreenKeyboardManager() {
     }
   };
 
+  const handlePasteIntoEditor = async () => {
+    const result = await readClipboardText();
+    if (result.ok) {
+      const next = activeField?.maxLength
+        ? result.text.slice(0, activeField.maxLength)
+        : result.text;
+      handleDraftChange(next);
+      setPasteFeedback('ok');
+      setTimeout(() => setPasteFeedback(null), 1800);
+      editorRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    setPasteFeedback(result.reason);
+    setTimeout(() => setPasteFeedback(null), 2200);
+    editorRef.current?.focus({ preventScroll: true });
+  };
+
   if (!activeField) return null;
 
   const isPassword = activeField.inputType === 'password';
@@ -276,7 +295,11 @@ export function FullScreenKeyboardManager() {
       </div>
 
       {/* Full-Screen Responsive Input Area */}
-      <div className="flex-1 min-h-0 bg-slate-50 p-3 sm:p-5 flex flex-col gap-3 overflow-y-auto">
+      <div
+        className={`flex-1 min-h-0 bg-slate-50 p-3 sm:p-5 flex flex-col gap-3 overflow-y-auto ${
+          activeField.isTextarea ? 'justify-start' : 'justify-center'
+        }`}
+      >
         {activeField.isTextarea ? (
           <textarea
             ref={(node) => {
@@ -296,7 +319,7 @@ export function FullScreenKeyboardManager() {
             className="flex-1 min-h-[120px] w-full p-4 text-base sm:text-lg leading-relaxed bg-white border-2 border-[#0F766E] rounded-2xl text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none"
           />
         ) : (
-          <div className="relative w-full">
+          <div className="relative w-full max-w-2xl mx-auto">
             <input
               ref={(node) => {
                 editorRef.current = node;
@@ -351,14 +374,36 @@ export function FullScreenKeyboardManager() {
       </div>
 
       {/* Bottom Action Bar (Always Pinned Right Above Soft Keyboard) */}
-      <div className="shrink-0 border-t border-slate-200 bg-white px-3 sm:px-5 py-2.5 flex items-center gap-2.5">
+      <div className="shrink-0 border-t border-slate-200 bg-white px-3 sm:px-5 py-2.5 flex items-center gap-2">
         <button
           type="button"
           onClick={() => closeOverlay(activeField.initialValue)}
-          className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+          className="px-3.5 py-2.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer shrink-0"
         >
           বাতিল
         </button>
+        {!isPassword && (
+          <button
+            type="button"
+            onClick={() => void handlePasteIntoEditor()}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold text-[#0F766E] bg-[#CCFBF1]/70 hover:bg-[#CCFBF1] border border-[#0F766E]/25 rounded-xl cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            {pasteFeedback === 'ok' ? (
+              <Check className="w-4 h-4 shrink-0" />
+            ) : (
+              <ClipboardPaste className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {pasteFeedback === 'ok'
+                ? 'পেস্ট হয়েছে'
+                : pasteFeedback === 'empty'
+                  ? 'ক্লিপবোর্ড খালি'
+                  : pasteFeedback === 'blocked'
+                    ? 'চেপে ধরে পেস্ট'
+                    : 'পেস্ট'}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => closeOverlay(undefined, activeField.inputType === 'search')}
