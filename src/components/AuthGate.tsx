@@ -5,6 +5,7 @@ import { auth, googleProvider } from '../firebase/config';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
+import { EmailPasswordAuthForm } from './EmailPasswordAuthForm';
 
 interface AuthGateProps {
   onContinueWithoutLogin?: () => void;
@@ -12,6 +13,7 @@ interface AuthGateProps {
 
 export function AuthGate({ onContinueWithoutLogin }: AuthGateProps) {
   const isOnline = useOnlineStatus();
+  const [authTab, setAuthTab] = useState<'email' | 'google'>('email');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -125,43 +127,80 @@ export function AuthGate({ onContinueWithoutLogin }: AuthGateProps) {
               <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
                 <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
                 <span>
-                  বর্তমানে অফলাইনে আছেন। প্রথমবার Google লগইন করতে ইন্টারনেট সংযোগ প্রয়োজন — একবার লগইন করলে পরবর্তীতে অফলাইনেও অ্যাপ চলবে।
+                  বর্তমানে অফলাইনে আছেন। প্রথমবার লগইন করতে ইন্টারনেট সংযোগ প্রয়োজন — একবার লগইন করলে পরবর্তীতে অফলাইনেও অ্যাপ চলবে।
                 </span>
               </div>
             )}
 
-            {errorMsg && (
-              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-                {errorMsg}
-              </div>
-            )}
-
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
               <button
                 type="button"
-                onClick={handleSignIn}
-                disabled={loading}
-                className="w-full inline-flex items-center justify-center gap-3 px-5 py-3 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+                onClick={() => {
+                  setAuthTab('email');
+                  setErrorMsg(null);
+                }}
+                className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  authTab === 'email'
+                    ? 'bg-white text-[#0F766E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-              <svg className="w-5 h-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
-                <path
-                  fill="#EA4335"
-                  d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                />
-                <path
-                  fill="#4285F4"
-                  d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                />
-              </svg>
-              <span>{loading ? 'প্রবেশ করা হচ্ছে...' : 'Sign in with Google'}</span>
-            </button>
+                ইমেইল ও পাসওয়ার্ড
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('google');
+                  setErrorMsg(null);
+                }}
+                className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  authTab === 'google'
+                    ? 'bg-white text-[#0F766E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Google লগইন
+              </button>
+            </div>
+
+            {authTab === 'email' ? (
+              <EmailPasswordAuthForm disabled={!isOnline} />
+            ) : (
+              <div className="space-y-3">
+                {errorMsg && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                    {errorMsg}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={loading}
+                  className="w-full inline-flex items-center justify-center gap-3 px-5 py-3 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+                >
+                  <svg className="w-5 h-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                    <path
+                      fill="#EA4335"
+                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                    />
+                  </svg>
+                  <span>{loading ? 'প্রবেশ করা হচ্ছে...' : 'Sign in with Google'}</span>
+                </button>
+              </div>
+            )}
 
             {onContinueWithoutLogin && (
               <button

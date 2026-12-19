@@ -41,6 +41,7 @@ import {
   saveBudgetItem,
   saveMonthlyBudget,
 } from '../firebase/budgetService';
+import { AmountCalculatorModal } from './AmountCalculatorModal';
 
 interface BudgetsViewProps {
   uid: string;
@@ -98,6 +99,22 @@ export function BudgetsView({
   const [nodeSaving, setNodeSaving] = useState<string | null>(null);
   const [liveSubFromChildren, setLiveSubFromChildren] = useState<Record<string, number>>({});
   const [liveCustomCatLimits, setLiveCustomCatLimits] = useState<Record<string, number>>({});
+  const [calcTarget, setCalcTarget] = useState<
+    | { kind: 'default_cat'; categoryKey: DefaultCategoryKey; currentValue: string }
+    | {
+        kind: 'node_limit';
+        cat: CategoryTreeNode;
+        level: 1 | 2 | 3;
+        nodeId: string;
+        parentId: string;
+        name: string;
+        previousLimit: number;
+        existingItemId?: string;
+        currentValue: string;
+      }
+    | { kind: 'new_node'; currentValue: string }
+    | null
+  >(null);
 
   const limitsRef = useRef<CategoryLimits>(limits);
   limitsRef.current = limits;
@@ -986,41 +1003,70 @@ export function BudgetsView({
                             <input
                               key={`${selectedMonthKey}-${cat.key}-${customDisplayLimit}`}
                               id={`limit-${cat.key}`}
-                              type="number"
-                              inputMode="decimal"
-                              min="0"
-                              step="any"
-                              defaultValue={customDisplayLimit || ''}
-                              onBlur={(e) => {
-                                const val = Number(e.target.value || 0);
-                                if (Number.isFinite(val) && val >= 0 && val !== cat.limit) {
-                                  void handleSaveNodeLimit({
-                                    categoryKey: cat.key,
+                              type="text"
+                              inputMode="none"
+                              readOnly
+                              value={customDisplayLimit || ''}
+                              onClick={() =>
+                                setCalcTarget({
+                                  kind: 'node_limit',
+                                  cat,
+                                  level: 1,
+                                  nodeId: cat.key,
+                                  parentId: 'root',
+                                  name: cat.label,
+                                  previousLimit: cat.limit,
+                                  existingItemId: cat.savedItemId,
+                                  currentValue: customDisplayLimit ? String(customDisplayLimit) : '',
+                                })
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setCalcTarget({
+                                    kind: 'node_limit',
+                                    cat,
+                                    level: 1,
                                     nodeId: cat.key,
                                     parentId: 'root',
-                                    level: 1,
                                     name: cat.label,
-                                    limit: val,
+                                    previousLimit: cat.limit,
                                     existingItemId: cat.savedItemId,
+                                    currentValue: customDisplayLimit
+                                      ? String(customDisplayLimit)
+                                      : '',
                                   });
                                 }
                               }}
                               placeholder="০"
-                              className="w-full px-3 py-2 text-sm text-right font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                              className="w-full px-3 py-2 text-sm text-right font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E] cursor-pointer"
                             />
                           ) : (
                             <input
                               id={`limit-${cat.key}`}
-                              type="number"
-                              inputMode="decimal"
-                              min="0"
-                              step="any"
+                              type="text"
+                              inputMode="none"
+                              readOnly
                               value={limitVal === 0 ? '' : limitVal}
-                              onChange={(e) =>
-                                handleLimitChange(cat.key as DefaultCategoryKey, e.target.value)
+                              onClick={() =>
+                                setCalcTarget({
+                                  kind: 'default_cat',
+                                  categoryKey: cat.key as DefaultCategoryKey,
+                                  currentValue: limitVal === 0 ? '' : String(limitVal),
+                                })
                               }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setCalcTarget({
+                                    kind: 'default_cat',
+                                    categoryKey: cat.key as DefaultCategoryKey,
+                                    currentValue: limitVal === 0 ? '' : String(limitVal),
+                                  });
+                                }
+                              }}
                               placeholder="০"
-                              className="w-full px-3 py-2 text-sm text-right font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                              className="w-full px-3 py-2 text-sm text-right font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E] cursor-pointer"
                             />
                           )}
                           <button
@@ -1094,40 +1140,45 @@ export function BudgetsView({
                                       return (
                                         <input
                                           key={`${selectedMonthKey}-${sub.id}-${subDisplayLimit}`}
-                                          type="number"
-                                          inputMode="decimal"
-                                          min="0"
-                                          step="any"
-                                          defaultValue={subDisplayLimit || ''}
-                                          onChange={(e) =>
-                                            handleLiveNodeLimitChange(
+                                          type="text"
+                                          inputMode="none"
+                                          readOnly
+                                          value={subDisplayLimit || ''}
+                                          onClick={() =>
+                                            setCalcTarget({
+                                              kind: 'node_limit',
                                               cat,
-                                              2,
-                                              sub.id,
-                                              cat.key,
-                                              e.target.value,
-                                            )
+                                              level: 2,
+                                              nodeId: sub.id,
+                                              parentId: cat.key,
+                                              name: sub.name,
+                                              previousLimit: sub.limit,
+                                              existingItemId: sub.savedItemId,
+                                              currentValue: subDisplayLimit
+                                                ? String(subDisplayLimit)
+                                                : '',
+                                            })
                                           }
-                                          onBlur={(e) => {
-                                            const val = Number(e.target.value || 0);
-                                            if (
-                                              Number.isFinite(val) &&
-                                              val >= 0 &&
-                                              val !== sub.limit
-                                            ) {
-                                              void handleSaveNodeLimit({
-                                                categoryKey: cat.key,
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter' || e.key === ' ') {
+                                              e.preventDefault();
+                                              setCalcTarget({
+                                                kind: 'node_limit',
+                                                cat,
+                                                level: 2,
                                                 nodeId: sub.id,
                                                 parentId: cat.key,
-                                                level: 2,
                                                 name: sub.name,
-                                                limit: val,
+                                                previousLimit: sub.limit,
                                                 existingItemId: sub.savedItemId,
+                                                currentValue: subDisplayLimit
+                                                  ? String(subDisplayLimit)
+                                                  : '',
                                               });
                                             }
                                           }}
                                           placeholder="বাজেট"
-                                          className="w-20 sm:w-28 px-2 sm:px-2.5 py-1 text-xs text-right font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                                          className="w-20 sm:w-28 px-2 sm:px-2.5 py-1 text-xs text-right font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F766E] cursor-pointer"
                                         />
                                       );
                                     })()}
@@ -1201,40 +1252,41 @@ export function BudgetsView({
                                         <div className="flex items-center gap-2">
                                           <input
                                             key={`${selectedMonthKey}-${ssc.id}-${ssc.limit}`}
-                                            type="number"
-                                            inputMode="decimal"
-                                            min="0"
-                                            step="any"
-                                            defaultValue={ssc.limit || ''}
-                                            onChange={(e) =>
-                                              handleLiveNodeLimitChange(
+                                            type="text"
+                                            inputMode="none"
+                                            readOnly
+                                            value={ssc.limit || ''}
+                                            onClick={() =>
+                                              setCalcTarget({
+                                                kind: 'node_limit',
                                                 cat,
-                                                3,
-                                                ssc.id,
-                                                sub.id,
-                                                e.target.value,
-                                              )
+                                                level: 3,
+                                                nodeId: ssc.id,
+                                                parentId: sub.id,
+                                                name: ssc.name,
+                                                previousLimit: ssc.limit,
+                                                existingItemId: ssc.savedItemId,
+                                                currentValue: ssc.limit ? String(ssc.limit) : '',
+                                              })
                                             }
-                                            onBlur={(e) => {
-                                              const val = Number(e.target.value || 0);
-                                              if (
-                                                Number.isFinite(val) &&
-                                                val >= 0 &&
-                                                val !== ssc.limit
-                                              ) {
-                                                void handleSaveNodeLimit({
-                                                  categoryKey: cat.key,
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter' || e.key === ' ') {
+                                                e.preventDefault();
+                                                setCalcTarget({
+                                                  kind: 'node_limit',
+                                                  cat,
+                                                  level: 3,
                                                   nodeId: ssc.id,
                                                   parentId: sub.id,
-                                                  level: 3,
                                                   name: ssc.name,
-                                                  limit: val,
+                                                  previousLimit: ssc.limit,
                                                   existingItemId: ssc.savedItemId,
+                                                  currentValue: ssc.limit ? String(ssc.limit) : '',
                                                 });
                                               }
                                             }}
                                             placeholder="বাজেট"
-                                            className="w-20 sm:w-24 px-2 py-1 text-xs text-right font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0F766E]"
+                                            className="w-20 sm:w-24 px-2 py-1 text-xs text-right font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0F766E] cursor-pointer"
                                           />
                                           {nodeSaving === ssc.id && (
                                             <span className="text-[10px] text-[#0F766E]">সেভ...</span>
@@ -1370,14 +1422,21 @@ export function BudgetsView({
                     মাসিক বাজেট বরাদ্দ
                   </label>
                   <input
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    step="any"
+                    type="text"
+                    inputMode="none"
+                    readOnly
                     value={newNodeLimit}
-                    onChange={(e) => setNewNodeLimit(e.target.value)}
+                    onClick={() =>
+                      setCalcTarget({ kind: 'new_node', currentValue: newNodeLimit })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setCalcTarget({ kind: 'new_node', currentValue: newNodeLimit });
+                      }
+                    }}
                     placeholder="যেমন: 2000"
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E] cursor-pointer"
                   />
                 </div>
 
@@ -1542,6 +1601,52 @@ export function BudgetsView({
           )}
         </aside>
       </div>
+
+      <AmountCalculatorModal
+        isOpen={Boolean(calcTarget)}
+        initialValue={calcTarget?.currentValue || ''}
+        currency={currency}
+        allowZero
+        onApply={(value) => {
+          const target = calcTarget;
+          setCalcTarget(null);
+          if (!target) return;
+
+          if (target.kind === 'default_cat') {
+            handleLimitChange(target.categoryKey, value === '0' ? '' : value);
+            return;
+          }
+
+          if (target.kind === 'new_node') {
+            setNewNodeLimit(value === '0' ? '' : value);
+            return;
+          }
+
+          const val = Number(value || 0);
+          if (!Number.isFinite(val) || val < 0) return;
+          if (target.level === 2 || target.level === 3) {
+            handleLiveNodeLimitChange(
+              target.cat,
+              target.level,
+              target.nodeId,
+              target.parentId,
+              value,
+            );
+          }
+          if (val !== target.previousLimit) {
+            void handleSaveNodeLimit({
+              categoryKey: target.cat.key,
+              nodeId: target.nodeId,
+              parentId: target.parentId,
+              level: target.level,
+              name: target.name,
+              limit: val,
+              existingItemId: target.existingItemId,
+            });
+          }
+        }}
+        onClose={() => setCalcTarget(null)}
+      />
     </div>
   );
 }

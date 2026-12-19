@@ -60,6 +60,8 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { useAutoDriveSync } from './hooks/useAutoDriveSync';
 import { clearDriveAccessToken } from './services/googleDriveAuthService';
+import { clearDropboxInMemorySession } from './services/dropboxSyncService';
+import { EmailVerificationCard } from './components/EmailPasswordAuthForm';
 
 type NavTab = 'home' | 'budgets' | 'accounts' | 'expenses' | 'sync' | 'about';
 
@@ -131,6 +133,7 @@ function HomeNavIcon({
 function BudgetAppShell() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [, setVerificationVersion] = useState(0);
   const [firestoreError, setFirestoreError] = useState<Error | null>(null);
 
   const [workspace, setWorkspace] = useState<UserWorkspace | null>(null);
@@ -315,12 +318,14 @@ function BudgetAppShell() {
       } else {
         setPendingSyncMap({});
         clearDriveAccessToken();
+        clearDropboxInMemorySession();
       }
     });
     return unsub;
   }, []);
 
-  const uid = user?.uid;
+  const needsEmailVerification = Boolean(user && !user.emailVerified);
+  const uid = user && user.emailVerified ? user.uid : undefined;
   const activeUid = uid || LOCAL_GUEST_UID;
   const displayName = user?.displayName;
 
@@ -588,7 +593,7 @@ function BudgetAppShell() {
     budgets: 'মাসিক বাজেট পরিকল্পনা',
     accounts: 'অ্যাকাউন্ট ও তহবিল',
     expenses: 'দৈনিক খরচের খাতা',
-    sync: 'Google Drive সিঙ্ক ও ফাইল',
+    sync: 'ক্লাউড সিঙ্ক ও ফাইল',
     about: 'অ্যাবাউট',
   };
 
@@ -702,7 +707,7 @@ function BudgetAppShell() {
               className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#0F766E] bg-[#CCFBF1]/70 hover:bg-[#CCFBF1] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <LogIn className="w-3.5 h-3.5" />
-              Google লগইন করুন
+              লগইন / ক্লাউড সিঙ্ক
             </button>
           )}
         </div>
@@ -786,7 +791,7 @@ function BudgetAppShell() {
                   className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#0F766E] bg-[#CCFBF1]/70 hover:bg-[#CCFBF1] rounded-lg transition-colors cursor-pointer"
                 >
                   <LogIn className="w-3.5 h-3.5" />
-                  Google লগইন করুন
+                  লগইন / ক্লাউড সিঙ্ক
                 </button>
               )}
             </div>
@@ -897,6 +902,19 @@ function BudgetAppShell() {
             </div>
           ) : (
             <>
+              {needsEmailVerification && user && activeTab !== 'sync' && (
+                <div className="mb-4">
+                  <EmailVerificationCard
+                    email={user.email}
+                    onVerified={() => {
+                      setUser(auth.currentUser);
+                      setVerificationVersion((v) => v + 1);
+                    }}
+                    onSignOut={() => void handleSignOut()}
+                  />
+                </div>
+              )}
+
               {activeTab === 'home' && (
                 <HomeView
                   uid={activeUid}
@@ -962,6 +980,8 @@ function BudgetAppShell() {
               {activeTab === 'sync' && (
                 <SyncAndExportView
                   uid={activeUid}
+                  user={user}
+                  hasPendingWrites={hasPendingWrites}
                   workspace={workspace}
                   accounts={accounts}
                   budgets={budgets}
@@ -969,6 +989,10 @@ function BudgetAppShell() {
                   expenses={expenses}
                   deposits={deposits}
                   autoSync={autoSync}
+                  onVerifiedRefresh={() => {
+                    setUser(auth.currentUser);
+                    setVerificationVersion((v) => v + 1);
+                  }}
                 />
               )}
 
@@ -1068,6 +1092,7 @@ function BudgetAppShell() {
           setEditingAccount(null);
         }}
         uid={activeUid}
+        currency={currency}
         accountTypes={accountTypes}
         accountTypeBindings={accountTypeBindings}
         editingAccount={editingAccount}

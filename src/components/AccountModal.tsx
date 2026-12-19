@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertCircle, Plus, X } from 'lucide-react';
-import type { Account, AccountType, AccountTypeItem } from '../types/budget';
+import type { Account, AccountType, AccountTypeItem, CurrencyCode } from '../types/budget';
 import { buildAccountTypeList, resolveAccountTypeDisplay, toBaseAccountType } from '../utils/formatters';
 import { createAccount, updateAccountInfo } from '../firebase/budgetService';
+import { AmountCalculatorModal } from './AmountCalculatorModal';
 
 interface AccountModalProps {
   isOpen: boolean;
   onClose: () => void;
   uid: string;
+  currency?: CurrencyCode;
   accountTypes: AccountTypeItem[];
   accountTypeBindings: Map<string, { typeKey: string; name: string }>;
   editingAccount?: Account | null;
@@ -20,6 +22,7 @@ export function AccountModal({
   isOpen,
   onClose,
   uid,
+  currency = 'BDT',
   accountTypes,
   accountTypeBindings,
   editingAccount,
@@ -33,6 +36,7 @@ export function AccountModal({
   const [initialBalance, setInitialBalance] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
 
   const { activeTypes } = useMemo(() => buildAccountTypeList(accountTypes), [accountTypes]);
 
@@ -61,6 +65,7 @@ export function AccountModal({
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
+    setCalculatorOpen(false);
     if (editingAccount) {
       const binding = accountTypeBindings.get(editingAccount.id);
       setName(editingAccount.name);
@@ -224,15 +229,19 @@ export function AccountModal({
                 বর্তমান / প্রারম্ভিক ব্যালেন্স
               </label>
               <input
-                type="number"
-                inputMode="decimal"
-                step="any"
-                min="0"
-                required
+                type="text"
+                inputMode="none"
+                readOnly
                 value={initialBalance}
-                onChange={(e) => setInitialBalance(e.target.value)}
+                onClick={() => setCalculatorOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setCalculatorOpen(true);
+                  }
+                }}
                 placeholder="যেমন: 50000"
-                className="w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                className="w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E] cursor-pointer"
               />
             </div>
           )}
@@ -255,6 +264,19 @@ export function AccountModal({
           </div>
         </form>
       </div>
+
+      <AmountCalculatorModal
+        isOpen={calculatorOpen}
+        initialValue={initialBalance}
+        currency={currency}
+        allowZero
+        onApply={(value) => {
+          setInitialBalance(value);
+          setError(null);
+          setCalculatorOpen(false);
+        }}
+        onClose={() => setCalculatorOpen(false)}
+      />
     </div>
   );
 }

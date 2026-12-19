@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OAuth Callback</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        margin: 0;
+        background: #f8fafc;
+        color: #0f172a;
+        padding: 1.5rem;
+        text-align: center;
+      }
+      .card {
+        max-width: 24rem;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 1rem;
+        padding: 1.5rem;
+      }
+      p {
+        margin: 0;
+        font-size: 0.9rem;
+        line-height: 1.5;
+        color: #334155;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <p id="status">Completing authorization...</p>
+    </div>
+    <script>
+      (function () {
+        var statusEl = document.getElementById('status');
+        var params = new URLSearchParams(window.location.search);
+        var error = params.get('error');
+        var errorDescription = params.get('error_description');
+        var code = params.get('code');
+        var state = params.get('state');
+
+        var message = null;
+        if (error) {
+          message = {
+            type: 'OAUTH_AUTH_ERROR',
+            error: errorDescription || error,
+          };
+          statusEl.textContent = 'Authorization cancelled or denied. You can close this window.';
+        } else if (code && state) {
+          message = {
+            type: 'OAUTH_PKCE_CODE',
+            code: code,
+            state: state,
+          };
+          statusEl.textContent = 'Authorization complete. This window will close automatically.';
+        } else {
+          message = {
+            type: 'OAUTH_AUTH_ERROR',
+            error: 'Missing authorization code or state.',
+          };
+          statusEl.textContent = 'Authorization response was incomplete. You can close this window.';
+        }
+
+        if (window.opener && typeof window.opener.postMessage === 'function') {
+          window.opener.postMessage(message, window.location.origin);
+          window.close();
+        }
+      })();
+    </script>
+  </body>
+</html>

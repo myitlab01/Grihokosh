@@ -279,14 +279,18 @@ export async function uploadDriveBackup(
   payload: FamilyBudgetBackupPayload,
   mode: DriveSyncMode = 'manual',
   syncDate = new Date(),
+  folderId?: string,
 ): Promise<DriveBackupFileMeta> {
   const fileName = buildDateTimeBackupFilename(syncDate);
   const jsonContent = serializeBackupToJson(payload);
   const boundary = `grihakosh_${Date.now()}`;
+  const validFolderId =
+    folderId && /^[A-Za-z0-9_-]{6,200}$/.test(folderId.trim()) ? folderId.trim() : undefined;
 
   const metadata = JSON.stringify({
     name: fileName,
     mimeType: 'application/json',
+    ...(validFolderId ? { parents: [validFolderId] } : {}),
     description:
       mode === 'auto'
         ? `গৃহকোষ অটো সিঙ্ক (রাত ১১টা) — ${payload.syncedLocalDateTime || payload.syncedAt}`
@@ -324,6 +328,63 @@ export async function uploadDriveBackup(
 
   if (!res.ok) {
     await throwDriveHttpError(res, 'Google Drive-এ ফাইল আপলোড করা যায়নি');
+  }
+
+  return (await res.json()) as DriveBackupFileMeta;
+}
+
+export async function updateDriveBackupFile(
+  accessToken: string,
+  fileId: string,
+  payload: FamilyBudgetBackupPayload,
+  mode: DriveSyncMode = 'manual',
+): Promise<DriveBackupFileMeta> {
+  const trimmedId = fileId.trim();
+  if (!trimmedId || !/^[A-Za-z0-9_-]{6,200}$/.test(trimmedId)) {
+    throw new Error('অবৈধ Google Drive ফাইল আইডি।');
+  }
+
+  const jsonContent = serializeBackupToJson(payload);
+  const boundary = `grihakosh_${Date.now()}`;
+  const metadata = JSON.stringify({
+    mimeType: 'application/json',
+    description:
+      mode === 'auto'
+        ? `গৃহকোষ Picker অটো সিঙ্ক — ${payload.syncedLocalDateTime || payload.syncedAt}`
+        : `গৃহকোষ Picker সিঙ্ক — ${payload.syncedLocalDateTime || payload.syncedAt}`,
+    appProperties: {
+      grihakoshApp: 'family-budget',
+      syncMode: mode,
+      syncedAt: payload.syncedAt,
+    },
+  });
+
+  const multipartBody = [
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    metadata,
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    jsonContent,
+    `--${boundary}--`,
+  ].join('\r\n');
+
+  const res = await fetch(
+    `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(trimmedId)}?uploadType=multipart&fields=id,name,modifiedTime,createdTime,size,appProperties`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body: multipartBody,
+    },
+  );
+
+  if (!res.ok) {
+    await throwDriveHttpError(res, 'নির্বাচিত Google Drive ফাইল আপডেট করা যায়নি');
   }
 
   return (await res.json()) as DriveBackupFileMeta;

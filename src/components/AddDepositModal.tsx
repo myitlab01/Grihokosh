@@ -3,6 +3,7 @@ import { X, AlertCircle } from 'lucide-react';
 import type { Account, CurrencyCode } from '../types/budget';
 import { formatMoney, getTodayDateStr } from '../utils/formatters';
 import { addDepositAtomic } from '../firebase/budgetService';
+import { AmountCalculatorModal } from './AmountCalculatorModal';
 
 interface AddDepositModalProps {
   isOpen: boolean;
@@ -27,6 +28,7 @@ export function AddDepositModal({
   const [date, setDate] = useState(getTodayDateStr());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -35,6 +37,7 @@ export function AddDepositModal({
     setAmountStr('');
     setSource('মাসিক বেতন / আয়');
     setDate(getTodayDateStr());
+    setCalculatorOpen(false);
   }, [isOpen, preselectedAccountId, accounts]);
 
   if (!isOpen) return null;
@@ -123,15 +126,19 @@ export function AddDepositModal({
                 জমার পরিমাণ
               </label>
               <input
-                type="number"
-                inputMode="decimal"
-                step="any"
-                min="1"
-                required
+                type="text"
+                inputMode="none"
+                readOnly
                 value={amountStr}
-                onChange={(e) => setAmountStr(e.target.value)}
+                onClick={() => setCalculatorOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setCalculatorOpen(true);
+                  }
+                }}
                 placeholder="যেমন: 25000"
-                className="w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                className="w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E] cursor-pointer"
               />
             </div>
 
@@ -191,6 +198,18 @@ export function AddDepositModal({
           </div>
         </form>
       </div>
+
+      <AmountCalculatorModal
+        isOpen={calculatorOpen}
+        initialValue={amountStr}
+        currency={currency}
+        onApply={(value) => {
+          setAmountStr(value);
+          setError(null);
+          setCalculatorOpen(false);
+        }}
+        onClose={() => setCalculatorOpen(false)}
+      />
     </div>
   );
 }

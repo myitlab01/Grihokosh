@@ -7,6 +7,7 @@ interface AmountCalculatorModalProps {
   isOpen: boolean;
   initialValue: string;
   currency: CurrencyCode;
+  allowZero?: boolean;
   onApply: (value: string) => void;
   onClose: () => void;
 }
@@ -167,6 +168,7 @@ export function AmountCalculatorModal({
   isOpen,
   initialValue,
   currency,
+  allowZero = false,
   onApply,
   onClose,
 }: AmountCalculatorModalProps) {
@@ -177,13 +179,13 @@ export function AmountCalculatorModal({
     if (!isOpen) return;
     const clean = initialValue.trim();
     const numeric = Number(clean);
-    if (clean && Number.isFinite(numeric) && numeric > 0) {
-      setExpression(clean);
+    if (clean && Number.isFinite(numeric) && (allowZero ? numeric >= 0 : numeric > 0)) {
+      setExpression(clean === '0' && allowZero ? '0' : clean);
     } else {
       setExpression('');
     }
     setErrorMsg(null);
-  }, [isOpen, initialValue]);
+  }, [isOpen, initialValue, allowZero]);
 
   const evalResult = useMemo(() => evaluateExpression(expression), [expression]);
 
@@ -277,6 +279,10 @@ export function AmountCalculatorModal({
 
   const handleApply = () => {
     if (!expression) {
+      if (allowZero) {
+        onApply('0');
+        return;
+      }
       setErrorMsg('টাকার পরিমাণ লিখুন');
       return;
     }
@@ -285,8 +291,12 @@ export function AmountCalculatorModal({
       setErrorMsg(res.error || 'সঠিক হিসাব দিন');
       return;
     }
-    if (res.value <= 0) {
-      setErrorMsg('টাকার পরিমাণ ০-এর বেশি হতে হবে');
+    if (allowZero ? res.value < 0 : res.value <= 0) {
+      setErrorMsg(
+        allowZero
+          ? 'টাকার পরিমাণ ০ বা তার বেশি হতে হবে'
+          : 'টাকার পরিমাণ ০-এর বেশি হতে হবে',
+      );
       return;
     }
     onApply(String(res.value));
@@ -337,7 +347,9 @@ export function AmountCalculatorModal({
 
   if (!isOpen) return null;
 
-  const canApply = evalResult.ok && evalResult.value > 0;
+  const canApply = allowZero
+    ? !expression || (evalResult.ok && evalResult.value >= 0)
+    : evalResult.ok && evalResult.value > 0;
 
   return (
     <div
@@ -379,7 +391,7 @@ export function AmountCalculatorModal({
             <span className="text-sm sm:text-xl font-mono tabular-nums font-semibold text-[#0F766E] shrink-0">
               {evalResult.ok && hasOperatorInExpr
                 ? `= ${formatMoney(evalResult.value, currency)}`
-                : evalResult.ok && evalResult.value > 0
+                : evalResult.ok && (allowZero ? evalResult.value >= 0 : evalResult.value > 0)
                 ? formatMoney(evalResult.value, currency)
                 : ''}
             </span>
