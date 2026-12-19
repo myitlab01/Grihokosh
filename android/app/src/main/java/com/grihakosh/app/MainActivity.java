@@ -8,7 +8,9 @@ import android.os.Bundle;
 import android.util.Base64;
 import android.view.View;
 import android.view.Window;
+import android.webkit.CookieManager;
 import android.webkit.URLUtil;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
@@ -77,6 +79,12 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         downloadListenerAttached = true;
+        WebSettings settings = webView.getSettings();
+        settings.setDomStorageEnabled(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        cookieManager.setAcceptThirdPartyCookies(webView, true);
         webView.setBackgroundColor(Color.WHITE);
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
             if (url != null && url.startsWith("data:")) {

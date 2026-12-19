@@ -23,6 +23,31 @@ let cachedDriveAccessToken: string | null = null;
 let cachedDriveTokenExpiresAt = 0;
 let cachedGrantedScopes: string[] = [];
 
+export function isEmbeddedWebViewOrApk(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean };
+  };
+  if (win.Capacitor?.isNativePlatform?.() === true) {
+    return true;
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  return /;\s*wv\)|FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(ua);
+}
+
+export function isMissingInitialStateError(err: unknown): boolean {
+  if (!err) return false;
+  const code = String((err as { code?: string })?.code || '').toLowerCase();
+  const message = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    code === 'auth/missing-initial-state' ||
+    code === 'auth/missing-or-invalid-nonce' ||
+    message.includes('missing initial state') ||
+    message.includes('sessionstorage is inaccessible') ||
+    message.includes('storage-partitioned')
+  );
+}
+
 // Dedicated secondary Firebase Auth instance using default browser persistence (NOT inMemoryPersistence,
 // which breaks Firebase's /__/auth/handler popup state handoff with "The requested action is invalid").
 // Keeping a separate named app isolates Drive OAuth from the main app/Firestore user session.
@@ -194,6 +219,12 @@ export async function connectGoogleDrive(
     throw new Error('ইন্টারনেট সংযোগ পাওয়া যায়নি। অনলাইন হয়ে আবার চেষ্টা করুন।');
   }
 
+  // Firebase Auth's /__/auth/handler popup relies on shared sessionStorage/opener state,
+  // which fails inside Android APK WebViews and in-app browsers with "missing initial state".
+  if (isEmbeddedWebViewOrApk()) {
+    throw new Error('WEBVIEW_STORAGE_PARTITIONED');
+  }
+
   const provider = new GoogleAuthProvider();
   for (const scope of DRIVE_SCOPES) {
     provider.addScope(scope);
@@ -276,10 +307,11 @@ export async function connectGoogleDrive(
         'ভিন্ন Google অ্যাকাউন্ট নির্বাচন করা হয়েছে। নির্ধারিত Gmail আইডিটি বেছে আবার চেষ্টা করুন।',
       );
     }
+    if (isMissingInitialStateError(err)) {
+      throw new Error('AUTH_MISSING_INITIAL_STATE');
+    }
     if (code === 'auth/operation-not-supported-in-this-environment') {
-      throw new Error(
-        'এই ব্রাউজার বা অ্যাপ পরিবেশে Google পপ-আপ সংযোগ সমর্থিত নয়। অনুগ্রহ করে Chrome ব্রাউজারে খুলুন।',
-      );
+      throw new Error('WEBVIEW_STORAGE_PARTITIONED');
     }
 
     throw new Error(

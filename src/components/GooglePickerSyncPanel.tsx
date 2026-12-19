@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CloudDownload,
   CloudUpload,
   FileJson,
@@ -25,6 +26,7 @@ import {
   disconnectGoogleDrive,
   getDriveAccessToken,
   hasDrivePickerScope,
+  isEmbeddedWebViewOrApk,
   setDriveAccessToken,
 } from '../services/googleDriveAuthService';
 import {
@@ -61,6 +63,27 @@ interface GooglePickerSyncPanelProps {
   onConnectedChange: (connected: boolean, profile: DriveUserProfile | null) => void;
   onManualSyncSuccess: (file: DriveBackupFileMeta) => void;
   onRequestRestore: (sourceLabel: string, backup: FamilyBudgetBackupPayload) => void;
+  onSwitchToAppsScript?: () => void;
+}
+
+function formatPickerError(err: unknown, fallback: string): string {
+  const msg = err instanceof Error ? err.message : fallback;
+  if (msg === 'WEBVIEW_STORAGE_PARTITIONED') {
+    return 'Android APK বা ইন-অ্যাপ WebView-এ Google Picker পপ-আপ লগইন সমর্থিত নয় (sessionStorage বিচ্ছিন্ন থাকে বলে "missing initial state" দেখায়)। Chrome ব্রাউজারে অ্যাপটি খুলুন অথবা APK থেকে সরাসরি "সহজ Apps Script" ব্যবহার করুন।';
+  }
+  if (msg === 'AUTH_MISSING_INITIAL_STATE') {
+    return 'ব্রাউজারের sessionStorage ব্লক বা মুছে যাওয়ায় Google লগইন সম্পন্ন হয়নি ("missing initial state")। ইনকগনিটো/স্ট্রিক্ট প্রাইভেসি বন্ধ করে Chrome ব্রাউজারে আবার চেষ্টা করুন অথবা "সহজ Apps Script" ব্যবহার করুন।';
+  }
+  if (msg === 'DRIVE_SCOPE_MISSING') {
+    return 'Google Drive ও Google Picker-এর সব অনুমতি দেওয়া হয়নি। অনুগ্রহ করে আবার চেষ্টা করে অনুমতি দিন।';
+  }
+  if (msg === 'OAUTH_ORIGIN_MISMATCH') {
+    return 'বর্তমান ডোমেইনটি Firebase Authorized Domains-এ যুক্ত নেই। APK থেকে ঝামেলা ছাড়া সিঙ্ক করতে "সহজ Apps Script" ব্যবহার করুন।';
+  }
+  if (msg === 'OAUTH_ACCESS_DENIED') {
+    return 'Google OAuth অনুমতি বাতিল বা ব্লক করা হয়েছে। Google Cloud Console-এ অ্যাপটি Testing মোডে থাকলে আপনার Gmail আইডিটি Test users-এ যুক্ত করুন।';
+  }
+  return msg;
 }
 
 export function GooglePickerSyncPanel({
@@ -78,7 +101,9 @@ export function GooglePickerSyncPanel({
   onConnectedChange,
   onManualSyncSuccess,
   onRequestRestore,
+  onSwitchToAppsScript,
 }: GooglePickerSyncPanelProps) {
+  const isWebViewOrApk = isEmbeddedWebViewOrApk();
   const [connected, setConnected] = useState(() => Boolean(getDriveAccessToken()));
   const [profile, setProfile] = useState<DriveUserProfile | null>(null);
   const [target, setTarget] = useState<PickerSyncTarget | null>(() => loadPickerSyncTarget(uid));
@@ -132,16 +157,7 @@ export function GooglePickerSyncPanel({
       await ensurePickerToken(true);
       onStatus('Google Picker এবং Google Drive সফলভাবে সংযুক্ত হয়েছে। এখন ফাইল বা ফোল্ডার নির্বাচন করুন।');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Drive সংযুক্ত করা যায়নি।';
-      if (msg === 'DRIVE_SCOPE_MISSING') {
-        onError('Google Drive ও Google Picker-এর সব অনুমতি দেওয়া হয়নি। অনুগ্রহ করে আবার চেষ্টা করে অনুমতি দিন।');
-      } else if (msg === 'OAUTH_ORIGIN_MISMATCH') {
-        onError('বর্তমান ডোমেইনটি Firebase Authorized Domains-এ যুক্ত নেই। APK থেকে ঝামেলা ছাড়া সিঙ্ক করতে Apps Script ব্রিজ ট্যাব ব্যবহার করুন।');
-      } else if (msg === 'OAUTH_ACCESS_DENIED') {
-        onError('Google OAuth অনুমতি বাতিল বা ব্লক করা হয়েছে। Google Cloud Console-এ অ্যাপটি Testing মোডে থাকলে আপনার Gmail আইডিটি Test users-এ যুক্ত করুন।');
-      } else {
-        onError(msg);
-      }
+      onError(formatPickerError(err, 'Google Drive সংযুক্ত করা যায়নি।'));
     } finally {
       setBusyAction(null);
     }
@@ -179,7 +195,7 @@ export function GooglePickerSyncPanel({
       persistTarget(next);
       onStatus(`সিঙ্ক ফাইল লিংক হয়েছে: ${picked.name}`);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Google Picker থেকে ফাইল নির্বাচন করা যায়নি।');
+      onError(formatPickerError(err, 'Google Picker থেকে ফাইল নির্বাচন করা যায়নি।'));
     } finally {
       setBusyAction(null);
     }
@@ -203,7 +219,7 @@ export function GooglePickerSyncPanel({
       persistTarget(next);
       onStatus(`সিঙ্ক ফোল্ডার লিংক হয়েছে: ${picked.name} — এখন ম্যানুয়াল ও অটো ব্যাকআপ এই ফোল্ডারে সেভ হবে।`);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Google Picker থেকে ফোল্ডার নির্বাচন করা যায়নি।');
+      onError(formatPickerError(err, 'Google Picker থেকে ফোল্ডার নির্বাচন করা যায়নি।'));
     } finally {
       setBusyAction(null);
     }
@@ -249,7 +265,7 @@ export function GooglePickerSyncPanel({
       onManualSyncSuccess(created);
       onStatus(`নতুন ব্যাকআপ ফাইল তৈরি ও লিংক করা হয়েছে: ${created.name}`);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'নতুন সিঙ্ক ফাইল তৈরি করা যায়নি।');
+      onError(formatPickerError(err, 'নতুন সিঙ্ক ফাইল তৈরি করা যায়নি।'));
     } finally {
       setBusyAction(null);
     }
@@ -297,7 +313,7 @@ export function GooglePickerSyncPanel({
       onManualSyncSuccess(updated);
       onStatus(`লিংক করা ফাইলটি সফলভাবে আপডেট (সিঙ্ক) হয়েছে: ${updated.name}`);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'লিংক করা ফাইলটি আপডেট করা যায়নি।');
+      onError(formatPickerError(err, 'লিংক করা ফাইলটি আপডেট করা যায়নি।'));
     } finally {
       setBusyAction(null);
     }
@@ -340,7 +356,7 @@ export function GooglePickerSyncPanel({
         `"${target.folderName || 'নির্বাচিত ফোল্ডার'}" ফোল্ডারে নতুন ব্যাকআপ সেভ হয়েছে: ${created.name}`,
       );
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'নির্বাচিত ফোল্ডারে ব্যাকআপ সেভ করা যায়নি।');
+      onError(formatPickerError(err, 'নির্বাচিত ফোল্ডারে ব্যাকআপ সেভ করা যায়নি।'));
     } finally {
       setBusyAction(null);
     }
@@ -367,7 +383,7 @@ export function GooglePickerSyncPanel({
       }
       onRequestRestore(`Google Picker (${target.fileName || 'Linked File'})`, backup);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'লিংক করা ফাইল থেকে ডাটা আনা যায়নি।');
+      onError(formatPickerError(err, 'লিংক করা ফাইল থেকে ডাটা আনা যায়নি।'));
     } finally {
       setBusyAction(null);
     }
@@ -384,7 +400,7 @@ export function GooglePickerSyncPanel({
       const backup = await downloadDriveBackup(token, picked.id);
       onRequestRestore(`Google Picker (${picked.name})`, backup);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Google Picker থেকে ব্যাকআপ আনা যায়নি।');
+      onError(formatPickerError(err, 'Google Picker থেকে ব্যাকআপ আনা যায়নি।'));
     } finally {
       setBusyAction(null);
     }
@@ -403,6 +419,26 @@ export function GooglePickerSyncPanel({
           Google Picker ব্যবহার করে সরাসরি আপনার Google Drive থেকে নির্দিষ্ট <strong>ব্যাকআপ ফাইল</strong> অথবা <strong>ফোল্ডার</strong> নির্বাচন করে দুই-মুখী সিঙ্ক ও রিস্টোর করুন।
         </p>
       </div>
+
+      {isWebViewOrApk && !connected && (
+        <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl space-y-2.5 text-xs text-amber-900">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+            <p className="leading-relaxed">
+              <strong>APK / WebView সীমাবদ্ধতা:</strong> Android WebView-এ Google পপ-আপ লগইনের <span className="font-mono">sessionStorage</span> কাজ না করায় <em>&ldquo;missing initial state&rdquo;</em> ত্রুটি আসে। সরাসরি APK থেকে নির্ভুল সিঙ্ক করতে <strong>সহজ Apps Script</strong> ব্যবহার করুন অথবা Google Picker ব্যবহারের জন্য অ্যাপটি ফোনের <strong>Chrome ব্রাউজারে</strong> খুলুন।
+            </p>
+          </div>
+          {onSwitchToAppsScript && (
+            <button
+              type="button"
+              onClick={onSwitchToAppsScript}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D9488] rounded-lg cursor-pointer"
+            >
+              সহজ Apps Script-এ যান
+            </button>
+          )}
+        </div>
+      )}
 
       {!connected ? (
         <div className="p-4 bg-white border border-slate-200 rounded-xl text-center space-y-3">

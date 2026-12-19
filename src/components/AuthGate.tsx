@@ -2,6 +2,10 @@ import { useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import { CalendarRange, MapPinned, Wallet, WifiOff, X } from 'lucide-react';
 import { auth, googleProvider } from '../firebase/config';
+import {
+  isEmbeddedWebViewOrApk,
+  isMissingInitialStateError,
+} from '../services/googleDriveAuthService';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
@@ -28,8 +32,17 @@ export function AuthGate({ onContinueWithoutLogin }: AuthGateProps) {
         setErrorMsg('ব্রাউজার পপ-আপ ব্লক করেছে। পপ-আপ অনুমতি দিয়ে আবার চেষ্টা করুন।');
       } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setErrorMsg('লগইন পপ-আপটি বন্ধ করা হয়েছে। সম্পূর্ণ করতে অনুগ্রহ করে আবার চেষ্টা করুন।');
-      } else if (code === 'auth/operation-not-supported-in-this-environment') {
-        setErrorMsg('এই ব্রাউজার বা অ্যাপ পরিবেশে Google পপ-আপ লগইন সমর্থিত নয়। অনুগ্রহ করে Chrome বা TWA অ্যাপ ব্যবহার করুন।');
+      } else if (isMissingInitialStateError(err)) {
+        setErrorMsg(
+          'ব্রাউজারের sessionStorage ব্লক বা বিচ্ছিন্ন থাকায় Google লগইন সম্পন্ন হয়নি ("missing initial state")। ইনকগনিটো বন্ধ করে Chrome ব্রাউজারে খুলুন অথবা "লগইন ছাড়াই ব্যবহার করুন"।',
+        );
+      } else if (
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        isEmbeddedWebViewOrApk()
+      ) {
+        setErrorMsg(
+          'এই ব্রাউজার বা APK WebView পরিবেশে Google পপ-আপ লগইন সমর্থিত নয়। অনুগ্রহ করে Chrome ব্রাউজারে খুলুন অথবা "লগইন ছাড়াই ব্যবহার করুন"।',
+        );
       } else if (code === 'auth/unauthorized-domain') {
         setErrorMsg('বর্তমান অ্যাপ ডোমেইনটি Firebase-এ অনুমোদিত নয়। অনুগ্রহ করে Firebase Console-এ ডোমেইন যুক্ত করুন।');
       } else if (code === 'auth/internal-error') {

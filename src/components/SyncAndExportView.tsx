@@ -169,7 +169,12 @@ export function SyncAndExportView({
   const [editingCustomEmail, setEditingCustomEmail] = useState(false);
   const [customEmailError, setCustomEmailError] = useState<string | null>(null);
   const [oauthIssue, setOauthIssue] = useState<
-    'access_denied' | 'origin_mismatch' | 'scope_missing' | null
+    | 'access_denied'
+    | 'origin_mismatch'
+    | 'scope_missing'
+    | 'webview_unsupported'
+    | 'missing_initial_state'
+    | null
   >(null);
   const [copiedKey, setCopiedKey] = useState<'email' | 'origin' | null>(null);
   const [domainAuthStatus, setDomainAuthStatus] = useState<DomainAuthorizationStatus | null>(null);
@@ -329,6 +334,16 @@ export function SyncAndExportView({
         setErrorMsg(
           'বর্তমান অ্যাপ ডোমেইনটি Firebase Authentication-এর Authorized domains তালিকায় না থাকায় অথবা পপ-আপ অ্যাকশনটি অবৈধ হওয়ায় ("The requested action is invalid") সংযোগ হয়নি। নিচের ডোমেইনটি Firebase Authorized Domains-এ যুক্ত করে আবার চেষ্টা করুন।',
         );
+      } else if (err instanceof Error && err.message === 'WEBVIEW_STORAGE_PARTITIONED') {
+        setOauthIssue('webview_unsupported');
+        setErrorMsg(
+          'Android APK বা ইন-অ্যাপ WebView-এ Google পপ-আপ লগইন সমর্থিত নয় (sessionStorage বিচ্ছিন্ন থাকে বলে "missing initial state" দেখায়)। APK থেকে সহজে সিঙ্ক করতে "সহজ Apps Script" ব্যবহার করুন অথবা ফোনের Chrome ব্রাউজারে অ্যাপটি খুলুন।',
+        );
+      } else if (err instanceof Error && err.message === 'AUTH_MISSING_INITIAL_STATE') {
+        setOauthIssue('missing_initial_state');
+        setErrorMsg(
+          'ব্রাউজারের sessionStorage ব্লক বা মুছে যাওয়ায় Google লগইন সম্পন্ন হয়নি ("missing initial state")। ইনকগনিটো বা স্ট্রিক্ট ট্র্যাকিং প্রোটেকশন বন্ধ করে Chrome ব্রাউজারে চেষ্টা করুন অথবা "সহজ Apps Script" ব্যবহার করুন।',
+        );
       } else if (err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED') {
         setErrorMsg('Google Drive সেশন মেয়াদোত্তীর্ণ বা অসম্পূর্ণ। অনুগ্রহ করে আবার সংযুক্ত করুন।');
       } else {
@@ -454,6 +469,16 @@ export function SyncAndExportView({
         setErrorMsg(
           'Google Drive-এ ফাইল সংরক্ষণের অনুমতি দেওয়া হয়নি। অনুগ্রহ করে পপ-আপে Drive অ্যাক্সেসের অপশনে টিক দিয়ে Continue চাপুন।',
         );
+      } else if (err instanceof Error && err.message === 'WEBVIEW_STORAGE_PARTITIONED') {
+        setOauthIssue('webview_unsupported');
+        setErrorMsg(
+          'Android APK বা ইন-অ্যাপ WebView-এ Google পপ-আপ লগইন সমর্থিত নয় (sessionStorage বিচ্ছিন্ন থাকে বলে "missing initial state" দেখায়)। APK থেকে সহজে সিঙ্ক করতে "সহজ Apps Script" ব্যবহার করুন অথবা Chrome ব্রাউজারে অ্যাপটি খুলুন।',
+        );
+      } else if (err instanceof Error && err.message === 'AUTH_MISSING_INITIAL_STATE') {
+        setOauthIssue('missing_initial_state');
+        setErrorMsg(
+          'ব্রাউজারের sessionStorage ব্লক বা মুছে যাওয়ায় Google লগইন সম্পন্ন হয়নি ("missing initial state")। Chrome ব্রাউজারে আবার চেষ্টা করুন অথবা "সহজ Apps Script" ব্যবহার করুন।',
+        );
       } else if (err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED') {
         setDriveAccessToken(null);
         setDriveUser(null);
@@ -523,6 +548,16 @@ export function SyncAndExportView({
         setDriveConnected(false);
         setErrorMsg(
           'Google Drive-এ ফাইল সংরক্ষণের অনুমতি দেওয়া হয়নি। অনুগ্রহ করে পপ-আপে Drive অ্যাক্সেসের অপশনে টিক দিয়ে Continue চাপুন।',
+        );
+      } else if (err instanceof Error && err.message === 'WEBVIEW_STORAGE_PARTITIONED') {
+        setOauthIssue('webview_unsupported');
+        setErrorMsg(
+          'Android APK বা ইন-অ্যাপ WebView-এ Google পপ-আপ লগইন সমর্থিত নয় (sessionStorage বিচ্ছিন্ন থাকে বলে "missing initial state" দেখায়)। APK থেকে সহজে সিঙ্ক করতে "সহজ Apps Script" ব্যবহার করুন অথবা Chrome ব্রাউজারে অ্যাপটি খুলুন।',
+        );
+      } else if (err instanceof Error && err.message === 'AUTH_MISSING_INITIAL_STATE') {
+        setOauthIssue('missing_initial_state');
+        setErrorMsg(
+          'ব্রাউজারের sessionStorage ব্লক বা মুছে যাওয়ায় Google লগইন সম্পন্ন হয়নি ("missing initial state")। Chrome ব্রাউজারে আবার চেষ্টা করুন অথবা "সহজ Apps Script" ব্যবহার করুন।',
         );
       } else if (err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED') {
         setDriveAccessToken(null);
@@ -598,6 +633,16 @@ export function SyncAndExportView({
         setDriveConnected(false);
         setErrorMsg(
           'Google Drive ও Google Picker-এর অনুমতি দেওয়া হয়নি। অনুগ্রহ করে পপ-আপে Drive অ্যাক্সেসের অপশনে টিক দিয়ে Continue চাপুন।',
+        );
+      } else if (err instanceof Error && err.message === 'WEBVIEW_STORAGE_PARTITIONED') {
+        setOauthIssue('webview_unsupported');
+        setErrorMsg(
+          'Android APK বা ইন-অ্যাপ WebView-এ Google Picker পপ-আপ লগইন সমর্থিত নয় (sessionStorage বিচ্ছিন্ন থাকে বলে "missing initial state" দেখায়)। APK থেকে সহজে সিঙ্ক করতে "সহজ Apps Script" ব্যবহার করুন অথবা Chrome ব্রাউজারে অ্যাপটি খুলুন।',
+        );
+      } else if (err instanceof Error && err.message === 'AUTH_MISSING_INITIAL_STATE') {
+        setOauthIssue('missing_initial_state');
+        setErrorMsg(
+          'ব্রাউজারের sessionStorage ব্লক বা মুছে যাওয়ায় Google লগইন সম্পন্ন হয়নি ("missing initial state")। Chrome ব্রাউজারে আবার চেষ্টা করুন অথবা "সহজ Apps Script" ব্যবহার করুন।',
         );
       } else if (err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED') {
         setDriveAccessToken(null);
@@ -886,6 +931,21 @@ export function SyncAndExportView({
               </div>
             </div>
           )}
+          {(oauthIssue === 'webview_unsupported' || oauthIssue === 'missing_initial_state') && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDriveSyncMethod('apps_script');
+                  setOauthIssue(null);
+                  setErrorMsg(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D9488] rounded-md cursor-pointer"
+              >
+                সহজ Apps Script-এ যান
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1092,6 +1152,11 @@ export function SyncAndExportView({
                     backup,
                   })
                 }
+                onSwitchToAppsScript={() => {
+                  setDriveSyncMethod('apps_script');
+                  setOauthIssue(null);
+                  setErrorMsg(null);
+                }}
               />
             ) : !driveConnected ? (
               <div className="p-4 sm:p-5 bg-slate-50 border border-slate-200 rounded-xl space-y-4">
